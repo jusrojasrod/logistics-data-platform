@@ -1,0 +1,7 @@
+component,weight,version
+otif,0.35,1
+cost_index,0.20,1
+pickup_on_time,0.15,1
+acceptance,0.10,1
+damage_rate,0.10,1
+invoice_accuracy,0.10,1
