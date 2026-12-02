@@ -1,0 +1,91 @@
+version: 2
+
+# Esquema del mart de gobernanza. El grano es dataset_name × día; el día se
+# declara entrecomillado como "day" en el modelo y aquí se nombra day, como
+# corresponde al identificador en minúsculas. No se genera rejilla completa:
+# los datasets sin ejecución conservan su día de actualización con ceros.
+# El puntaje de calidad no se calcula ni se persiste aquí: queda por medir.
+
+models:
+  - name: mart_governance
+    description: >
+      Gobierno de datos observable sobre meta.datasets y meta.api_runs. Grano:
+      una fila por combinación observada de dataset_name × día; el día es la
+      fecha de finalización de la ejecución o, si el dataset no se ejecutó ese
+      día, la fecha de actualización del catálogo. Frescura: updated_at del
+      catálogo y última finalización, junto al objetivo en minutos. Cobertura:
+      descripción y atributos del dataset. Sin cálculo de DQ Score: sus
+      resultados quedan por medir hasta que exista una fuente persistida.
+    meta:
+      lineage:
+        upstream_tables:
+          - meta.datasets
+          - meta.api_runs
+        business_date: >
+          finished_at::date en meta.api_runs, unido con updated_at::date de
+          meta.datasets para conservar los datasets sin ejecución.
+        dq_score: "por medir"
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns:
+              - dataset_name
+              - day
+    columns:
+      - name: dataset_name
+        description: >
+          Nombre del dataset del catálogo de los conectores; parte del grano.
+        data_tests:
+          - not_null
+      - name: day
+        description: >
+          Día del grano ("day" en el modelo): fecha de finalización de la
+          ejecución o fecha de actualización del catálogo si no hay ejecución.
+        data_tests:
+          - not_null
+      - name: source_system
+        description: "Sistema de origen declarado en meta.datasets."
+      - name: tier
+        description: "Nivel de criticidad del dataset en meta.datasets."
+      - name: description
+        description: "Descripción del dataset en meta.datasets; cobertura documentada."
+      - name: description_present
+        description: >
+          Booleano derivado: verdadero si description no es nula y no está
+          vacía. Cobertura observable, sin umbral de calidad.
+      - name: freshness_slo_minutes
+        description: >
+          Objetivo de frescura en minutos declarado en meta.datasets; no se
+          calcula cumplimiento.
+      - name: dataset_updated_at
+        description: >
+          Última actualización del catálogo (meta.datasets.updated_at);
+          observabilidad de frescura.
+      - name: first_run_started_at
+        description: >
+          Primera fecha de inicio de las ejecuciones del día en meta.api_runs;
+          nula si el dataset no se ejecutó ese día.
+      - name: last_run_finished_at
+        description: >
+          Última fecha de finalización de las ejecuciones del día en
+          meta.api_runs; nula si el dataset no se ejecutó ese día.
+      - name: runs_total
+        description: >
+          Ejecuciones del dataset en el día: recuento de filas de meta.api_runs;
+          0 si solo hay fecha de actualización del catálogo.
+      - name: runs_ok
+        description: "Ejecuciones con estado ok en el día: Σ(status = 'ok')."
+      - name: runs_failed
+        description: "Ejecuciones con estado failed en el día: Σ(status = 'failed')."
+      - name: runs_blocked
+        description: "Ejecuciones con estado blocked en el día: Σ(status = 'blocked')."
+      - name: runs_with_error
+        description: >
+          Ejecuciones con error_class no nulo y no vacío en el día; recuento
+          observable, sin regla de calidad nueva.
+      - name: pages_total
+        description: "Páginas procesadas por las ejecuciones del día: Σ(pages)."
+      - name: documents_total
+        description: "Documentos procesados por las ejecuciones del día: Σ(documents)."
+      - name: drift_count_total
+        description: "Desviaciones observadas en las ejecuciones del día: Σ(drift_count)."

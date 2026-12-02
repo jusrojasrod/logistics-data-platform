@@ -1,0 +1,134 @@
+version: 2
+
+# Esquema del mart comercial. El grano incluye la moneda para no sumar montos
+# de monedas distintas sin conversión (no hay TRM en este corte).
+# customer_key puede ser nulo: el grupo sin cliente se hereda de
+# core.fact_shipments, igual que en mart_operations; por eso no lleva not_null.
+# GROUP BY trata los nulos como iguales, así que la prueba de unicidad también
+# detecta duplicados dentro de ese grupo.
+
+models:
+  - name: mart_commercial
+    description: >
+      Agregado mensual de consumo comercial. Grano: una fila por combinación
+      observada de mes × cliente × ruta × moneda, con al menos una medida de
+      alguna de las cuatro fuentes; no se genera rejilla completa. Mes es la
+      fecha de negocio de cada fuente: pickup_date para envíos, invoice_date
+      para facturación, settled_date para liquidaciones y cost_date para
+      costos. Solo se guardan conteos y montos aditivos; los porcentajes se
+      calculan al consultar, con NULL si el denominador es 0.
+    meta:
+      lineage:
+        upstream_models:
+          - fact_shipments
+          - fact_invoices
+          - fact_carrier_settlements
+          - fact_shipment_costs
+        business_dates:
+          shipment_count: pickup_date
+          invoice_line_count: invoice_date
+          settlement_line_count: settled_date
+          shipment_cost_line_count: cost_date
+        currency_rule: >
+          Una moneda por envío, tomada de sus hechos financieros; 'UNKNOWN' si
+          no hay moneda o hay más de una. Sin conversión entre monedas.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns:
+              - month
+              - customer_key
+              - route_key
+              - currency_code
+    columns:
+      - name: month
+        description: >
+          Mes de la fecha de negocio, como fecha del primer día; parte del
+          grano. Procede de pickup_date, invoice_date, settled_date o
+          cost_date según la medida.
+        data_tests:
+          - not_null
+      - name: customer_key
+        description: >
+          Clave sustituta del cliente; parte del grano. Nula si el envío llega
+          sin cliente: ese grupo se conserva desde core.fact_shipments, igual
+          que en mart_operations, y no se le aplica not_null.
+      - name: route_key
+        description: >
+          Clave sustituta de la ruta; parte del grano. Se exige no nula: un
+          hecho sin ruta haría fallar not_null en lugar de formar un grupo
+          propio.
+        data_tests:
+          - not_null
+      - name: currency_code
+        description: >
+          Moneda de la fuente del importe; parte del grano. Para los envíos se
+          toma la moneda única de sus hechos financieros y 'UNKNOWN' si no
+          hay moneda o hay más de una.
+        data_tests:
+          - not_null
+      - name: shipment_count
+        description: "Envíos del grupo por pickup_date: Σ(1) en fact_shipments."
+      - name: closed_shipments
+        description: >
+          Envíos cerrados del grupo: Σ(closed_flag) en fact_shipments.
+          Denominador del OTIF.
+      - name: otif_shipments
+        description: >
+          Envíos entregados a tiempo y completos: Σ(otif_flag) en
+          fact_shipments. Numerador del OTIF.
+      - name: on_time_shipments
+        description: "Envíos a tiempo del grupo: Σ(on_time_flag) en fact_shipments."
+      - name: in_full_shipments
+        description: "Envíos completos del grupo: Σ(in_full_flag) en fact_shipments."
+      - name: invoice_line_count
+        description: >
+          Líneas de factura emitidas o pagadas del grupo, por invoice_date:
+          recuento de filas de fact_invoices.
+      - name: billed_revenue_amount
+        description: >
+          Ingreso facturado del grupo: Σ(billed_revenue_amount) en las facturas
+          emitidas o pagadas de fact_invoices.
+      - name: invoice_tariff_amount
+        description: >
+          Tarifa facturada del grupo: Σ(tariff_amount) en fact_invoices, con
+          las mismas facturas que billed_revenue_amount.
+      - name: invoice_tax_amount
+        description: >
+          Impuesto facturado del grupo: Σ(tax_amount) en fact_invoices.
+      - name: invoice_tariff_positive_amount
+        description: >
+          Tarifa positiva del grupo: Σ(tariff_amount) solo donde tariff_amount
+          es mayor que 0, en fact_invoices.
+      - name: invoice_variance_abs_amount
+        description: >
+          Valor absoluto de la desviación de tarifa: Σ(abs(variance_amount))
+          solo donde tariff_amount es mayor que 0, en fact_invoices.
+      - name: settlement_line_count
+        description: >
+          Líneas de liquidación del grupo, por settled_date: recuento de filas
+          de fact_carrier_settlements.
+      - name: settlement_payable_amount
+        description: >
+          Monto pagadero a carrier: Σ(payable_amount) en
+          fact_carrier_settlements.
+      - name: settlement_deduction_amount
+        description: >
+          Deducciones de la liquidación: Σ(deduction_amount) en
+          fact_carrier_settlements.
+      - name: settlement_fuel_surcharge_amount
+        description: >
+          Recargo por combustible: Σ(fuel_surcharge_amount) en
+          fact_carrier_settlements.
+      - name: carrier_cost_amount
+        description: >
+          Costo del carrier: Σ(payable_amount - deduction_amount) en
+          fact_carrier_settlements, componente del costo total.
+      - name: shipment_cost_line_count
+        description: >
+          Líneas de costo de flota propia del grupo, por cost_date: recuento
+          de filas de fact_shipment_costs.
+      - name: own_fleet_cost_amount
+        description: >
+          Costo de flota propia: Σ(cost_amount) en fact_shipment_costs,
+          componente del costo total.
