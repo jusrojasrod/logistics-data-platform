@@ -32,7 +32,9 @@ select
     billed_revenue_amount - carrier_cost_amount - own_fleet_cost_amount as gross_margin_amount,
     case
         when billed_revenue_amount > 0
-            then gross_margin_amount / billed_revenue_amount
+            then
+                (billed_revenue_amount - carrier_cost_amount - own_fleet_cost_amount)
+                / billed_revenue_amount
     end as gross_margin_pct
 from by_grain
 order by "month", customer_key, route_key, currency_code;

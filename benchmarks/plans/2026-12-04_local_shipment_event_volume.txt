@@ -1,0 +1,7 @@
+Finalize Aggregate  (cost=18785.59..18785.60 rows=1 width=13)
+  ->  Gather  (cost=18785.37..18785.58 rows=2 width=8)
+        Workers Planned: 2
+        ->  Partial Aggregate  (cost=17785.37..17785.38 rows=1 width=8)
+              ->  Parallel Seq Scan on fact_shipment_events  (cost=0.00..17261.90 rows=209390 width=0)
+Planning:
+  Buffers: shared hit=26
