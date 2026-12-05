@@ -1,0 +1,7 @@
+Sort  (cost=2002.07..2003.84 rows=709 width=44)
+  Sort Key: (((date_trunc('month'::text, (pickup_date)::timestamp with time zone)))::date)
+  ->  HashAggregate  (cost=1945.46..1968.50 rows=709 width=44)
+        Group Key: date_trunc('month'::text, (pickup_date)::timestamp with time zone)
+        ->  Seq Scan on mart_operations  (cost=0.00..1574.30 rows=49487 width=28)
+Planning:
+  Buffers: shared hit=59

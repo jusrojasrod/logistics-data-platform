@@ -86,9 +86,33 @@ DQ Score = 0.25 * conformidad
          + 0.10 * frescura
 ```
 
-- Se mide sobre `core` y `marts`: refleja la calidad de lo publicado.
-- Se reporta por separado la tasa de rechazo de `raw`, la cuarentena por regla y los eventos de cambio de esquema.
-- La línea base se mide en las primeras dos semanas. El objetivo se fija después, con datos.
+Los seis ponderadores son positivos y suman 1.00. La fórmula no se modifica fuera de este documento.
+
+### 5.1 Ámbito
+
+- Se mide sobre `core` y `marts`: refleja la calidad de lo publicado, no de lo ingerido.
+- `raw`, `stg` y `quarantine` no entran en el cálculo.
+
+### 5.2 Protocolo de línea base
+
+1. La línea base se mide en las primeras dos semanas de datos publicados en `core` y `marts`.
+2. Cada medición registra la fecha de medición (ISO 8601), el número de filas evaluadas y el artefacto de origen.
+3. El objetivo se fija después, con datos, y se versiona en `meta.kpi_targets`.
+4. No se publica un DQ Score sin fecha de medición y número de filas evaluadas.
+
+### 5.3 Tasa de rechazo, separada
+
+- La tasa de rechazo es `filas en cuarentena / filas ingeridas` y se calcula sobre la ingesta, no sobre lo publicado.
+- Se reporta junto al DQ Score y por separado de él, con la cuarentena por regla y los eventos de cambio de esquema.
+- La tasa de rechazo no forma parte de la fórmula del DQ Score ni lo corrige.
+
+### 5.4 Resultados
+
+| Métrica | Valor | Fecha | Artefacto |
+|---|---|---|---|
+| DQ Score | por medir | — | — |
+
+El cálculo y su persistencia no están implementados; mientras no haya una fila con valor, fecha y artefacto, el DQ Score se mantiene **por medir**.
 
 ## 6. Umbrales y alertas
 

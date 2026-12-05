@@ -1,0 +1,8 @@
+Sort  (cost=4003.31..4018.14 rows=5934 width=202)
+  Sort Key: by_grain.month, by_grain.customer_key, by_grain.route_key, by_grain.currency_code
+  ->  Subquery Scan on by_grain  (cost=3423.71..3631.40 rows=5934 width=202)
+        ->  HashAggregate  (cost=3423.71..3527.56 rows=5934 width=170)
+              Group Key: mart_commercial.month, mart_commercial.customer_key, mart_commercial.route_key, mart_commercial.currency_code
+              ->  Seq Scan on mart_commercial  (cost=0.00..2385.35 rows=59335 width=89)
+Planning:
+  Buffers: shared hit=160

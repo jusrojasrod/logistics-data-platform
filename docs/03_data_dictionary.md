@@ -1065,6 +1065,113 @@ where f.shipment_id = '<id>';
 
 Un envío con `customer_key` o `route_key` nulo no casa con `using`, porque `NULL` no es igual a `NULL`; en ese caso se une con `is not distinct from` en las tres columnas.
 
+### 10.5 `marts.mart_commercial`
+
+Grano: una fila por combinación **observada** de `month` × `customer_key` × `route_key` × `currency_code`, con al menos una medida procedente de alguna de las cuatro fuentes; no se genera rejilla completa. `month` es el primer día del mes de la fecha de negocio de cada fuente: `pickup_date` en envíos, `invoice_date` en facturación, `settled_date` en liquidaciones y `cost_date` en costos de flota propia. La unión de claves conserva los grupos con clave nula y evita duplicar el grano al combinar fuentes con fechas de negocio distintas.
+
+`currency_code` forma parte del grano para no sumar importes de monedas distintas sin convertir (§5.7); en este corte no hay conversión. `core.fact_shipments` no expone moneda: la del envío se toma de sus hechos financieros (facturas, liquidaciones y costos), con `'UNKNOWN'` si no hay moneda o si hay más de una. Los conteos y montos se acumulan separados por fuente; no se guardan totales entre fuentes ni porcentajes, que se calculan al consultar con `NULL` si el denominador es 0.
+
+Claves: `customer_key` y `route_key` son las claves sustitutas del cliente y de la ruta, heredadas de los hechos de `core`. `customer_key` admite nulos, igual que en `mart_operations`: el grupo sin cliente se conserva desde `core.fact_shipments` (DQ-005). `route_key` y `currency_code` se exigen no nulos; un hecho sin ruta haría fallar la prueba en lugar de formar un grupo propio. El modelo declara estas cuatro columnas como grano en `dbt/models/marts/commercial/_schema.yml`.
+
+| Columna | Tipo | Garantía | Descripción |
+|---|---|---|---|
+| `month` | `date` | `not_null`; parte del grano | Primer día del mes de la fecha de negocio de la fuente |
+| `customer_key` | `text` | parte del grano | Clave sustituta del cliente; puede ser nula, como en `mart_operations` |
+| `route_key` | `text` | `not_null`; parte del grano | Clave sustituta de la ruta |
+| `currency_code` | `text` | `not_null`; parte del grano | Moneda de la fuente; en envíos, la de sus hechos financieros o `'UNKNOWN'` |
+| `shipment_count` | `bigint` | — | Envíos por `pickup_date`: recuento de filas de `core.fact_shipments` |
+| `closed_shipments` | `bigint` | — | Envíos cerrados: `Σ(closed_flag)` en `core.fact_shipments`; denominador del OTIF |
+| `otif_shipments` | `bigint` | — | Envíos a tiempo y completos: `Σ(otif_flag)`; numerador del OTIF |
+| `on_time_shipments` | `bigint` | — | Envíos a tiempo: `Σ(on_time_flag)` |
+| `in_full_shipments` | `bigint` | — | Envíos completos: `Σ(in_full_flag)` |
+| `invoice_line_count` | `bigint` | — | Líneas de factura emitidas o pagadas por `invoice_date`: recuento de `core.fact_invoices` |
+| `billed_revenue_amount` | `numeric` | — | Ingreso facturado: `Σ(billed_revenue_amount)` en esas facturas |
+| `invoice_tariff_amount` | `numeric` | — | Tarifa facturada: `Σ(tariff_amount)` |
+| `invoice_tax_amount` | `numeric` | — | Impuesto facturado: `Σ(tax_amount)` |
+| `invoice_tariff_positive_amount` | `numeric` | — | Tarifa positiva: `Σ(tariff_amount)` solo donde `tariff_amount > 0` |
+| `invoice_variance_abs_amount` | `numeric` | — | Desviación absoluta de tarifa: `Σ(abs(variance_amount))` solo donde `tariff_amount > 0` |
+| `settlement_line_count` | `bigint` | — | Líneas de liquidación por `settled_date`: recuento de `core.fact_carrier_settlements` |
+| `settlement_payable_amount` | `numeric` | — | Monto pagadero: `Σ(payable_amount)` en liquidaciones |
+| `settlement_deduction_amount` | `numeric` | — | Deducciones: `Σ(deduction_amount)` en liquidaciones |
+| `settlement_fuel_surcharge_amount` | `numeric` | — | Recargo por combustible: `Σ(fuel_surcharge_amount)` en liquidaciones |
+| `carrier_cost_amount` | `numeric` | — | Costo del carrier: `Σ(payable_amount - deduction_amount)`; componente del costo logístico |
+| `shipment_cost_line_count` | `bigint` | — | Líneas de costo de flota propia por `cost_date`: recuento de `core.fact_shipment_costs` |
+| `own_fleet_cost_amount` | `numeric` | — | Costo de flota propia: `Σ(cost_amount)`; componente del costo logístico |
+
+Las medidas se proyectan con `coalesce(..., 0)` cuando la clave no aparece en una fuente. Como en `core`, `information_schema` muestra todas las columnas como nulables; las garantías salen del modelo y de los tests.
+
+Tests del mart:
+
+| Test | Qué comprueba |
+|---|---|
+| `dbt_utils.unique_combination_of_columns` | Una sola fila por `month`, `customer_key`, `route_key` y `currency_code`; agrupa los nulos como iguales, así que cubre también el grupo sin cliente |
+| `not_null` de `month`, `route_key` y `currency_code` | Toda fila tiene mes, ruta y moneda; `customer_key` queda sin esta prueba por el grupo nulo heredado del hecho |
+| `dbt/tests/assert_mart_commercial_reconciles.sql` | Las seis medidas de facturación del mart, agrupadas por mes, cliente, ruta y moneda, coinciden con los mismos agregados de `core.fact_invoices` con `invoice_status in ('issued','paid')`; emite una fila de fallo si el mart o las facturas están vacíos |
+
+Linaje:
+
+```text
+core.fact_shipments            ─┐
+core.fact_invoices             ─┤
+core.fact_carrier_settlements  ─┼─► marts.mart_commercial
+core.fact_shipment_costs       ─┘
+```
+
+| Hecho | Fecha de negocio | Origen del hecho |
+|---|---|---|
+| `core.fact_shipments` | `pickup_date` | `tms.shipments` → `raw.shipments` → `stg.stg_tms__shipments_valid` |
+| `core.fact_invoices` | `invoice_date` | `invoices.csv` y `late/invoices_late.csv` → `raw.invoices`, `raw.invoice_lines` → `stg.stg_erp__invoices_valid`, `stg.stg_erp__invoice_lines_valid` |
+| `core.fact_carrier_settlements` | `settled_date` | `carrier_settlements.csv` y su archivo tardío → `raw.carrier_settlements` → `stg.stg_erp__carrier_settlements_valid` |
+| `core.fact_shipment_costs` | `cost_date` | `shipment_costs.csv` y su archivo tardío → `raw.shipment_costs` → `stg.stg_erp__shipment_costs_valid` |
+
+El modelo `dbt/models/marts/commercial/mart_commercial.sql` referencia los cuatro hechos con `ref()` y no lee `raw`, `stg`, `quarantine` ni fuentes. La consulta `benchmarks/queries/cost_by_customer_route.sql` consume este mart para el margen bruto por cliente, ruta y mes.
+
+### 10.6 `marts.mart_governance`
+
+Grano: una fila por combinación **observada** de `dataset_name` × `day`, sin rejilla completa. `day` es `finished_at::date` de las ejecuciones de `meta.api_runs`; si el dataset no se ejecutó ese día, se conserva `updated_at::date` de `meta.datasets`. Un dataset sin ejecución conserva así su día de actualización del catálogo con sus conteos a cero.
+
+Claves: `dataset_name` es el nombre del dataset del catálogo escrito por los conectores y es la clave natural del grano; el mart no crea claves sustitutas. `day` es la fecha del grano. `source_system`, `tier`, `description`, `freshness_slo_minutes` y `updated_at` son atributos del catálogo, no claves. El modelo declara el grano en `dbt/models/marts/governance/_schema.yml`.
+
+| Columna | Tipo | Garantía | Descripción |
+|---|---|---|---|
+| `dataset_name` | `text` | `not_null`; parte del grano | Nombre del dataset en `meta.datasets` |
+| `day` | `date` | `not_null`; parte del grano | `finished_at::date` de las ejecuciones o `updated_at::date` del catálogo si no hay ejecución; `"day"` en el modelo |
+| `source_system` | `text` | — | Sistema de origen declarado en `meta.datasets` |
+| `tier` | `text` | — | Nivel de criticidad del dataset en `meta.datasets` |
+| `description` | `text` | — | Descripción del dataset en `meta.datasets`; cobertura documentada |
+| `description_present` | `boolean` | — | Verdadero si `description` no es nula y no está vacía; cobertura observable, sin umbral de calidad |
+| `freshness_slo_minutes` | `integer` | — | Objetivo de frescura en minutos declarado en `meta.datasets`; el mart no calcula cumplimiento |
+| `dataset_updated_at` | `timestamp with time zone` | — | Última actualización del catálogo (`meta.datasets.updated_at`); frescura observable |
+| `first_run_started_at` | `timestamp with time zone` | — | Primera fecha de inicio de las ejecuciones del día; nula si el dataset no se ejecutó |
+| `last_run_finished_at` | `timestamp with time zone` | — | Última fecha de finalización de las ejecuciones del día; nula si el dataset no se ejecutó |
+| `runs_total` | `bigint` | — | Ejecuciones del dataset en el día: recuento de `meta.api_runs`; cero si solo hay fecha de actualización del catálogo |
+| `runs_ok` | `bigint` | — | Ejecuciones con `status = 'ok'` |
+| `runs_failed` | `bigint` | — | Ejecuciones con `status = 'failed'` |
+| `runs_blocked` | `bigint` | — | Ejecuciones con `status = 'blocked'` |
+| `runs_with_error` | `bigint` | — | Ejecuciones con `error_class` no nulo y no vacío; recuento observable, sin regla de calidad nueva |
+| `pages_total` | `bigint` | — | Páginas procesadas por las ejecuciones del día: `Σ(pages)` |
+| `documents_total` | `bigint` | — | Documentos procesados: `Σ(documents)` |
+| `drift_count_total` | `bigint` | — | Desviaciones observadas: `Σ(drift_count)` |
+
+Los conteos de ejecución se proyectan con `coalesce(..., 0)` cuando el día procede solo del catálogo. Frescura y cobertura se reportan como atributos observados; no se calculan tasas ni porcentajes. No se calcula ni persiste ningún puntaje de calidad: ese resultado queda «por medir» hasta que exista una fuente persistida.
+
+Tests del mart:
+
+| Test | Qué comprueba |
+|---|---|
+| `dbt_utils.unique_combination_of_columns` | Una sola fila por `dataset_name` y `day` |
+| `not_null` de `dataset_name` y `day` | Toda fila tiene dataset y día |
+| `dbt/tests/assert_mart_governance_reconciles.sql` | `runs_total` coincide con el recuento de `meta.api_runs` por dataset y `finished_at::date`, con `coalesce(..., 0)` en ambos lados para los datasets sin ejecución; emite una fila de fallo si el mart o la fuente están vacíos |
+
+Linaje:
+
+```text
+meta.datasets ─┐
+meta.api_runs ─┴─► marts.mart_governance
+```
+
+`meta.datasets` y `meta.api_runs` son tablas escritas por los conectores, no modelos dbt; el modelo `dbt/models/marts/governance/mart_governance.sql` las referencia con nombre cualificado literal y no usa `source(`, `raw`, `stg` ni `quarantine`. La consulta `benchmarks/queries/pipeline_governance.sql` consume este mart para el estado del pipeline de datos.
+
 ## 11. Ingesta por API
 
 La vía API aterriza el JSON crudo sin transformar en MongoDB y registra la ejecución en PostgreSQL. Es append-only e idempotente por ejecución: repetir un `run_id` con la misma clave no añade ni reescribe, y otra ejecución del mismo rango aterriza sus documentos aunque el contenido coincida. No se deduplica por contenido: la normalización, la cuarentena y el grano analítico de cada entidad son de una etapa posterior. `dag_ingest_apis` corre cada hora con una tarea por fuente (§11.4).

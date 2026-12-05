@@ -1,0 +1,8 @@
+Sort  (cost=44.44..44.94 rows=200 width=148)
+  Sort Key: by_day.day
+  ->  Subquery Scan on by_day  (cost=30.80..36.80 rows=200 width=148)
+        ->  HashAggregate  (cost=30.80..33.80 rows=200 width=156)
+              Group Key: mart_governance.day
+              ->  Seq Scan on mart_governance  (cost=0.00..13.20 rows=320 width=32)
+Planning:
+  Buffers: shared hit=84
