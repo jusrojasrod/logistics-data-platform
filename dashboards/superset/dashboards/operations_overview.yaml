@@ -1,7 +1,8 @@
 dashboard_title: Operación
 description: >-
-  Seguimiento mensual del OTIF sobre el mart de operación. El filtro «Mes»
-  acota el periodo sobre la fecha de recogida (pickup_date).
+  Seguimiento mensual del OTIF, OTD e In Full, y comparación del OTIF por
+  cliente y por ruta, sobre el mart de operación. El filtro «Mes» acota el
+  periodo sobre la fecha de recogida (pickup_date).
 css: ''
 slug: operations-overview
 certified_by: ''
@@ -9,6 +10,48 @@ certification_details: ''
 published: true
 uuid: 5b43e3d3-08a3-4124-9782-fb43ca25ebb5
 position:
+  CHART-in-full-monthly:
+    children: []
+    id: CHART-in-full-monthly
+    meta:
+      chartId: 3
+      height: 50
+      sliceName: In Full mensual
+      uuid: 305704b7-09fc-4d80-b92e-98c6bd1f9249
+      width: 4
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-monthly
+    type: CHART
+  CHART-otd-monthly:
+    children: []
+    id: CHART-otd-monthly
+    meta:
+      chartId: 2
+      height: 50
+      sliceName: OTD mensual
+      uuid: 3c108fd1-96ac-41f5-a1ed-9eebd437deae
+      width: 4
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-monthly
+    type: CHART
+  CHART-otif-customer:
+    children: []
+    id: CHART-otif-customer
+    meta:
+      chartId: 4
+      height: 50
+      sliceName: OTIF por cliente
+      uuid: 1277e8c1-daa9-4af7-a5a0-ec6b74313e4d
+      width: 6
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-breakdown
+    type: CHART
   CHART-otif-monthly:
     children: []
     id: CHART-otif-monthly
@@ -17,16 +60,31 @@ position:
       height: 50
       sliceName: OTIF mensual
       uuid: f0274d4d-e6c1-4bb0-aaea-1e1aac22802b
-      width: 12
+      width: 4
     parents:
     - ROOT_ID
     - GRID_ID
-    - ROW-operations
+    - ROW-monthly
+    type: CHART
+  CHART-otif-route:
+    children: []
+    id: CHART-otif-route
+    meta:
+      chartId: 5
+      height: 50
+      sliceName: OTIF por ruta
+      uuid: c1eba1b1-970b-4105-9ade-d912df043069
+      width: 6
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-breakdown
     type: CHART
   DASHBOARD_VERSION_KEY: v2
   GRID_ID:
     children:
-    - ROW-operations
+    - ROW-monthly
+    - ROW-breakdown
     id: GRID_ID
     parents:
     - ROOT_ID
@@ -41,10 +99,23 @@ position:
     - GRID_ID
     id: ROOT_ID
     type: ROOT
-  ROW-operations:
+  ROW-breakdown:
+    children:
+    - CHART-otif-customer
+    - CHART-otif-route
+    id: ROW-breakdown
+    meta:
+      background: BACKGROUND_TRANSPARENT
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    type: ROW
+  ROW-monthly:
     children:
     - CHART-otif-monthly
-    id: ROW-operations
+    - CHART-otd-monthly
+    - CHART-in-full-monthly
+    id: ROW-monthly
     meta:
       background: BACKGROUND_TRANSPARENT
     parents:
@@ -62,6 +133,26 @@ metadata:
       crossFilters:
         scope: global
         chartsInScope: []
+    '2':
+      id: 2
+      crossFilters:
+        scope: global
+        chartsInScope: []
+    '3':
+      id: 3
+      crossFilters:
+        scope: global
+        chartsInScope: []
+    '4':
+      id: 4
+      crossFilters:
+        scope: global
+        chartsInScope: []
+    '5':
+      id: 5
+      crossFilters:
+        scope: global
+        chartsInScope: []
   global_chart_configuration:
     scope:
       rootPath:
@@ -69,6 +160,10 @@ metadata:
       excluded: []
     chartsInScope:
     - 1
+    - 2
+    - 3
+    - 4
+    - 5
   cross_filters_enabled: false
   native_filter_configuration:
   - id: NATIVE_FILTER-operations-month
