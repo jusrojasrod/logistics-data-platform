@@ -1,0 +1,50 @@
+slice_name: Ejecuciones del pipeline
+description: >-
+  Ejecuciones diarias del pipeline por día: totales, correctas y fallidas
+  según el mart de gobierno.
+certified_by: null
+certification_details: null
+viz_type: echarts_timeseries_bar
+params:
+  viz_type: echarts_timeseries_bar
+  x_axis: day
+  time_grain_sqla: P1D
+  x_axis_sort_asc: true
+  metrics:
+  - runs_ok_count
+  - runs_failed_count
+  - runs_total_count
+  groupby: []
+  adhoc_filters:
+  - clause: WHERE
+    subject: day
+    operator: TEMPORAL_RANGE
+    comparator: No filter
+    expressionType: SIMPLE
+  order_desc: false
+  row_limit: 10000
+  truncate_metric: true
+  show_empty_columns: true
+  comparison_type: values
+  annotation_layers: []
+  x_axis_title: Día
+  x_axis_title_margin: 15
+  y_axis_title: Ejecuciones
+  y_axis_title_margin: 50
+  y_axis_title_position: Left
+  seriesType: bar
+  show_legend: true
+  x_axis_time_format: '%Y-%m-%d'
+  rich_tooltip: true
+  tooltipTimeFormat: '%Y-%m-%d'
+  y_axis_format: ",.0f"
+  truncateXAxis: true
+  y_axis_bounds:
+  - null
+  - null
+  extra_form_data: {}
+query_context: null
+cache_timeout: null
+uuid: 9ca3e51a-9176-4580-a217-78d34567aa73
+version: 1.0.0
+dataset_uuid: e5415f55-8e3d-4890-a067-ba17c47a355b
