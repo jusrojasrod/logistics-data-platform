@@ -1,0 +1,75 @@
+dashboard_title: Mi operación
+description: >-
+  Vista acotada para Carrier_Externo: tabla de detalle de los envíos con
+  identificador, fechas, banderas de cierre, puntualidad, completitud y OTIF,
+  y claves de carrier y ruta. La visibilidad por carrier la aplica la regla
+  RLS del rol.
+css: ''
+slug: my-operations
+certified_by: ''
+certification_details: ''
+published: true
+uuid: ee3bb030-fd2c-4922-ae36-0d048f129a4d
+position:
+  CHART-my-shipments:
+    children: []
+    id: CHART-my-shipments
+    meta:
+      chartId: 1
+      height: 100
+      sliceName: Mis envíos
+      uuid: e703a8fe-11a3-4096-a394-a41a41c8f067
+      width: 12
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-my-operations
+    type: CHART
+  DASHBOARD_VERSION_KEY: v2
+  GRID_ID:
+    children:
+    - ROW-my-operations
+    id: GRID_ID
+    parents:
+    - ROOT_ID
+    type: GRID
+  HEADER_ID:
+    id: HEADER_ID
+    meta:
+      text: Mi operación
+    type: HEADER
+  ROOT_ID:
+    children:
+    - GRID_ID
+    id: ROOT_ID
+    type: ROOT
+  ROW-my-operations:
+    children:
+    - CHART-my-shipments
+    id: ROW-my-operations
+    meta:
+      background: BACKGROUND_TRANSPARENT
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    type: ROW
+metadata:
+  timed_refresh_immune_slices: []
+  expanded_slices: {}
+  refresh_frequency: 0
+  default_filters: '{}'
+  chart_configuration:
+    '1':
+      id: 1
+      crossFilters:
+        scope: global
+        chartsInScope: []
+  global_chart_configuration:
+    scope:
+      rootPath:
+      - ROOT_ID
+      excluded: []
+    chartsInScope:
+    - 1
+  cross_filters_enabled: false
+version: 1.0.0

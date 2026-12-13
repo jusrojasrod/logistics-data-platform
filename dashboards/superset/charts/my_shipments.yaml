@@ -1,0 +1,39 @@
+slice_name: Mis envíos
+description: >-
+  Detalle de envíos del carrier externo: identificador, fecha de recogida,
+  entrega prometida y real, banderas de cierre, puntualidad, completitud y
+  OTIF, y claves de carrier y ruta. Vista acotada de solo lectura.
+certified_by: null
+certification_details: null
+viz_type: table
+params:
+  query_mode: raw
+  all_columns:
+  - shipment_id
+  - pickup_date
+  - promised_delivery_ts
+  - delivered_at
+  - closed_flag
+  - on_time_flag
+  - in_full_flag
+  - otif_flag
+  - carrier_key
+  - route_key
+  order_by_cols: []
+  row_limit: 1000
+  server_page_length: 10
+  show_cell_bars: false
+  include_search: true
+  table_timestamp_format: smart_date
+  adhoc_filters:
+  - clause: WHERE
+    subject: pickup_date
+    operator: TEMPORAL_RANGE
+    comparator: No filter
+    expressionType: SIMPLE
+  extra_form_data: {}
+query_context: null
+cache_timeout: null
+uuid: e703a8fe-11a3-4096-a394-a41a41c8f067
+version: 1.0.0
+dataset_uuid: a6901bd4-6938-4e26-b4a5-ccd609be87dc
