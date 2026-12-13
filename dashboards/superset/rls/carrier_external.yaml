@@ -1,0 +1,10 @@
+version: 1
+name: "Carrier externo: solo su carrier"
+role: Carrier_Externo
+dataset: {schema: core, table_name: fact_shipments}
+filter_type: Regular
+group_key: carrier_key
+clause: "carrier_key = '{{ user_carrier_keys.get(current_username(), '') }}'"
+carrier_key_by_user:
+  bi_carrier_alpha: f81948547d3dffb33400391ebc0b75cd
+  bi_carrier_beta: 880388009e29a86037a2da9224a342d9
