@@ -47,6 +47,7 @@ FEATURE_FLAGS = {
     "DASHBOARD_RBAC": True,
     "HORIZONTAL_FILTER_BAR": True,
     "ESTIMATE_QUERY_COST": False,
+    "ENABLE_TEMPLATE_PROCESSING": True,
 }
 
 # Seguridad
