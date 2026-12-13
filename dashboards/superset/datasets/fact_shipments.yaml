@@ -1,0 +1,144 @@
+table_name: fact_shipments
+main_dttm_col: pickup_date
+description: >-
+  Detalle de envíos: una fila por envío con sus fechas, banderas y claves de
+  dimensión. No declara métricas agregadas; el chart de detalle lo consulta en
+  modo raw.
+default_endpoint: null
+offset: 0
+cache_timeout: null
+catalog: null
+schema: core
+sql: null
+params: null
+template_params: null
+filter_select_enabled: true
+fetch_values_predicate: null
+extra: null
+normalize_columns: false
+always_filter_main_dttm: false
+uuid: a6901bd4-6938-4e26-b4a5-ccd609be87dc
+metrics: []
+columns:
+- column_name: shipment_id
+  verbose_name: Envío
+  is_dttm: false
+  is_active: true
+  type: TEXT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: null
+  description: Identificador del envío; clave del detalle.
+  python_date_format: null
+  extra: null
+- column_name: pickup_date
+  verbose_name: Fecha de recogida
+  is_dttm: true
+  is_active: true
+  type: DATE
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: null
+  description: Día de recogida del envío; columna temporal del dataset.
+  python_date_format: null
+  extra: null
+- column_name: promised_delivery_ts
+  verbose_name: Entrega comprometida
+  is_dttm: false
+  is_active: true
+  type: TIMESTAMP WITH TIME ZONE
+  advanced_data_type: null
+  groupby: false
+  filterable: true
+  expression: null
+  description: Marca de tiempo de entrega comprometida con el cliente.
+  python_date_format: null
+  extra: null
+- column_name: delivered_at
+  verbose_name: Entregado en
+  is_dttm: false
+  is_active: true
+  type: TIMESTAMP WITH TIME ZONE
+  advanced_data_type: null
+  groupby: false
+  filterable: true
+  expression: null
+  description: Marca de tiempo de entrega efectiva; nula si no se entregó.
+  python_date_format: null
+  extra: null
+- column_name: closed_flag
+  verbose_name: Envío cerrado
+  is_dttm: false
+  is_active: true
+  type: BOOLEAN
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: null
+  description: Indica si el envío está cerrado.
+  python_date_format: null
+  extra: null
+- column_name: on_time_flag
+  verbose_name: A tiempo
+  is_dttm: false
+  is_active: true
+  type: BOOLEAN
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: null
+  description: Indica si el envío cerrado se entregó a tiempo.
+  python_date_format: null
+  extra: null
+- column_name: in_full_flag
+  verbose_name: Completo
+  is_dttm: false
+  is_active: true
+  type: BOOLEAN
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: null
+  description: Indica si el envío cerrado se entregó completo.
+  python_date_format: null
+  extra: null
+- column_name: otif_flag
+  verbose_name: OTIF
+  is_dttm: false
+  is_active: true
+  type: BOOLEAN
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: null
+  description: Indica si el envío cerrado se entregó a tiempo y completo.
+  python_date_format: null
+  extra: null
+- column_name: carrier_key
+  verbose_name: Clave de carrier
+  is_dttm: false
+  is_active: true
+  type: TEXT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: null
+  description: Clave de la dimensión de carrier; base de la RLS de carrier externo.
+  python_date_format: null
+  extra: null
+- column_name: route_key
+  verbose_name: Clave de ruta
+  is_dttm: false
+  is_active: true
+  type: TEXT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: null
+  description: Clave de la dimensión de ruta.
+  python_date_format: null
+  extra: null
+version: 1.0.0
+database_uuid: 4243893f-90c3-46e5-9bbc-1fb10659a432

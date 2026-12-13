@@ -31,6 +31,30 @@ metrics:
   currency: null
   extra: null
   warning_text: null
+- metric_name: otd_pct
+  verbose_name: OTD %
+  metric_type: null
+  expression: CAST(SUM(on_time_shipments) AS NUMERIC) / NULLIF(SUM(closed_shipments), 0)
+  description: >-
+    OP-02 OTD: envíos cerrados entregados a tiempo entre envíos cerrados, como
+    razón de sumas. Sin envíos cerrados el resultado es nulo y se muestra como
+    sin datos.
+  d3format: .1%
+  currency: null
+  extra: null
+  warning_text: null
+- metric_name: in_full_pct
+  verbose_name: In Full %
+  metric_type: null
+  expression: CAST(SUM(in_full_shipments) AS NUMERIC) / NULLIF(SUM(closed_shipments), 0)
+  description: >-
+    OP-03 In Full: envíos cerrados entregados completos entre envíos cerrados,
+    como razón de sumas. Sin envíos cerrados el resultado es nulo y se muestra
+    como sin datos.
+  d3format: .1%
+  currency: null
+  extra: null
+  warning_text: null
 columns:
 - column_name: pickup_date
   verbose_name: Fecha de recogida
