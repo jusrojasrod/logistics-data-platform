@@ -24,6 +24,7 @@ models:
       +schema: core
       +materialized: table
       +tags: ["core"]
+      +post-hook: "{% if this.name == 'fact_shipments' %}grant select on {{ this }} to bi_reader{% endif %}"
     quarantine:
       +schema: quarantine
       +materialized: table
