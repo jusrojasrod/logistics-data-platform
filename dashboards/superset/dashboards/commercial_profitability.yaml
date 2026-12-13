@@ -1,0 +1,251 @@
+dashboard_title: Comercial y rentabilidad
+description: >-
+  Ingreso facturado, costos, margen bruto, margen bruto %, costo por envío y
+  exactitud de factura por mes y moneda sobre el mart comercial. Las series se
+  separan por moneda y no se convierten.
+css: ''
+slug: commercial-profitability
+certified_by: ''
+certification_details: ''
+published: true
+uuid: 92690f2d-8c67-4e02-a3be-5211a72782cc
+position:
+  CHART-billed-revenue:
+    children: []
+    id: CHART-billed-revenue
+    meta:
+      chartId: 1
+      height: 50
+      sliceName: Ingreso facturado
+      uuid: 25229880-765e-4d5c-9292-88a85a428a77
+      width: 6
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-revenue-cost
+    type: CHART
+  CHART-carrier-cost:
+    children: []
+    id: CHART-carrier-cost
+    meta:
+      chartId: 2
+      height: 50
+      sliceName: Costo carrier
+      uuid: ae38f904-f6a5-41c4-bded-1a966ad81e7d
+      width: 6
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-revenue-cost
+    type: CHART
+  CHART-own-fleet-cost:
+    children: []
+    id: CHART-own-fleet-cost
+    meta:
+      chartId: 3
+      height: 50
+      sliceName: Costo de flota propia
+      uuid: 9ccff407-917b-4f97-92c2-15473611e985
+      width: 6
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-cost-margin
+    type: CHART
+  CHART-logistics-cost:
+    children: []
+    id: CHART-logistics-cost
+    meta:
+      chartId: 4
+      height: 50
+      sliceName: Costo logístico
+      uuid: 41036592-68cf-4647-8cc0-2eb237ad1147
+      width: 6
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-cost-margin
+    type: CHART
+  CHART-gross-margin:
+    children: []
+    id: CHART-gross-margin
+    meta:
+      chartId: 5
+      height: 50
+      sliceName: Margen bruto
+      uuid: 3a367106-f5d5-422e-a121-7087e6fe974e
+      width: 6
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-margin
+    type: CHART
+  CHART-gross-margin-pct:
+    children: []
+    id: CHART-gross-margin-pct
+    meta:
+      chartId: 6
+      height: 50
+      sliceName: Margen bruto %
+      uuid: 47cdd744-6377-418e-9d88-53d224dbdf51
+      width: 6
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-margin
+    type: CHART
+  CHART-cost-per-shipment:
+    children: []
+    id: CHART-cost-per-shipment
+    meta:
+      chartId: 7
+      height: 50
+      sliceName: Costo por envío
+      uuid: b646ea85-dd87-43a1-8e24-65c04be7132b
+      width: 6
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-unit-accuracy
+    type: CHART
+  CHART-invoice-accuracy:
+    children: []
+    id: CHART-invoice-accuracy
+    meta:
+      chartId: 8
+      height: 50
+      sliceName: Exactitud de factura
+      uuid: b5314db9-6876-4f8f-8de3-f859097223db
+      width: 6
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-unit-accuracy
+    type: CHART
+  DASHBOARD_VERSION_KEY: v2
+  GRID_ID:
+    children:
+    - ROW-revenue-cost
+    - ROW-cost-margin
+    - ROW-margin
+    - ROW-unit-accuracy
+    id: GRID_ID
+    parents:
+    - ROOT_ID
+    type: GRID
+  HEADER_ID:
+    id: HEADER_ID
+    meta:
+      text: Comercial y rentabilidad
+    type: HEADER
+  ROOT_ID:
+    children:
+    - GRID_ID
+    id: ROOT_ID
+    type: ROOT
+  ROW-cost-margin:
+    children:
+    - CHART-own-fleet-cost
+    - CHART-logistics-cost
+    id: ROW-cost-margin
+    meta:
+      background: BACKGROUND_TRANSPARENT
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    type: ROW
+  ROW-margin:
+    children:
+    - CHART-gross-margin
+    - CHART-gross-margin-pct
+    id: ROW-margin
+    meta:
+      background: BACKGROUND_TRANSPARENT
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    type: ROW
+  ROW-revenue-cost:
+    children:
+    - CHART-billed-revenue
+    - CHART-carrier-cost
+    id: ROW-revenue-cost
+    meta:
+      background: BACKGROUND_TRANSPARENT
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    type: ROW
+  ROW-unit-accuracy:
+    children:
+    - CHART-cost-per-shipment
+    - CHART-invoice-accuracy
+    id: ROW-unit-accuracy
+    meta:
+      background: BACKGROUND_TRANSPARENT
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    type: ROW
+metadata:
+  timed_refresh_immune_slices: []
+  expanded_slices: {}
+  refresh_frequency: 0
+  default_filters: '{}'
+  chart_configuration:
+    '1':
+      id: 1
+      crossFilters:
+        scope: global
+        chartsInScope: []
+    '2':
+      id: 2
+      crossFilters:
+        scope: global
+        chartsInScope: []
+    '3':
+      id: 3
+      crossFilters:
+        scope: global
+        chartsInScope: []
+    '4':
+      id: 4
+      crossFilters:
+        scope: global
+        chartsInScope: []
+    '5':
+      id: 5
+      crossFilters:
+        scope: global
+        chartsInScope: []
+    '6':
+      id: 6
+      crossFilters:
+        scope: global
+        chartsInScope: []
+    '7':
+      id: 7
+      crossFilters:
+        scope: global
+        chartsInScope: []
+    '8':
+      id: 8
+      crossFilters:
+        scope: global
+        chartsInScope: []
+  global_chart_configuration:
+    scope:
+      rootPath:
+      - ROOT_ID
+      excluded: []
+    chartsInScope:
+    - 1
+    - 2
+    - 3
+    - 4
+    - 5
+    - 6
+    - 7
+    - 8
+  cross_filters_enabled: false
+version: 1.0.0

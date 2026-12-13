@@ -1,0 +1,51 @@
+slice_name: Margen bruto
+description: >-
+  Margen bruto por mes y moneda: ingreso facturado menos costo logístico total
+  del dataset comercial. Un valor negativo es un margen legítimo. Las series se
+  separan por moneda y no se convierten.
+certified_by: null
+certification_details: null
+viz_type: echarts_timeseries_line
+params:
+  viz_type: echarts_timeseries_line
+  x_axis: month
+  time_grain_sqla: P1M
+  x_axis_sort_asc: true
+  metrics:
+  - gross_margin
+  groupby: [currency_code]
+  adhoc_filters:
+  - clause: WHERE
+    subject: month
+    operator: TEMPORAL_RANGE
+    comparator: No filter
+    expressionType: SIMPLE
+  order_desc: true
+  row_limit: 10000
+  truncate_metric: true
+  show_empty_columns: true
+  comparison_type: values
+  annotation_layers: []
+  x_axis_title: Mes
+  x_axis_title_margin: 15
+  y_axis_title: Margen bruto
+  y_axis_title_margin: 50
+  y_axis_title_position: Left
+  seriesType: line
+  markerEnabled: true
+  markerSize: 6
+  show_legend: true
+  x_axis_time_format: '%Y-%m'
+  rich_tooltip: true
+  tooltipTimeFormat: '%Y-%m'
+  y_axis_format: ",.2f"
+  truncateXAxis: true
+  y_axis_bounds:
+  - null
+  - null
+  extra_form_data: {}
+query_context: null
+cache_timeout: null
+uuid: 3a367106-f5d5-422e-a121-7087e6fe974e
+version: 1.0.0
+dataset_uuid: 2bc6a5f6-d900-4e3a-8378-6af444879b7d
