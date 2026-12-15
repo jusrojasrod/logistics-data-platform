@@ -52,6 +52,8 @@ make up-bi
 
 Sin la flag, la cláusula no se renderiza y cada carrier vería cero filas propias.
 
+El dataset `fact_shipments` fija `cache_timeout: -1` (`CACHE_DISABLED_TIMEOUT` en Superset 6.0.0) para desactivar la caché de datos. La clave de caché de Superset no distingue la RLS renderizada por usuario: usa la plantilla sin resolver, así que una caché activa devolvería a un carrier las filas cacheadas por otro. Con `-1` cada petición va al warehouse y no se escribe caché.
+
 ## Usuarios de prueba
 
 `roles.yaml` declara seis usuarios locales para comprobar la matriz y la RLS:
@@ -90,7 +92,7 @@ Para comprobar accesos sin reimportar:
 bash scripts/import_superset.sh --access-check
 ```
 
-Revisa roles, usuarios, matriz y RLS, evalúa la cláusula ya renderizada para cada usuario carrier (filas propias mayores que cero y ninguna fila de otro carrier) y confirma que las columnas de los datasets existen.
+Revisa roles, usuarios, matriz y RLS, evalúa la cláusula ya renderizada para cada usuario carrier (filas propias mayores que cero y ninguna fila de otro carrier), consulta la API HTTP de Superset (`/api/v1/security/login` y `/api/v1/chart/data`) en los dos órdenes de usuarios para comprobar que cada carrier recibe solo su `carrier_key` y confirma que las columnas de los datasets existen.
 
 ## Exposición local
 

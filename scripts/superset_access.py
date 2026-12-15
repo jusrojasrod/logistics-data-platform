@@ -13,11 +13,13 @@ import argparse
 import json
 import os
 import sys
+import urllib.error
+import urllib.request
 from pathlib import Path
 from typing import Any
 
 import yaml
-from flask import g
+from flask import current_app, g
 from sqlalchemy import text
 from superset.app import create_app
 from superset.extensions import db, security_manager
@@ -26,6 +28,7 @@ from superset.extensions import db, security_manager
 SqlaTable: Any = None
 Dashboard: Any = None
 RowLevelSecurityFilter: Any = None
+Slice: Any = None
 
 DATASETS = ("mart_operations", "mart_commercial", "mart_governance", "fact_shipments")
 ALLOWED_TABLES = {
@@ -45,9 +48,10 @@ class AccessError(RuntimeError):
 
 def load_models() -> None:
     """Importa los modelos de Superset una vez creada la app."""
-    global SqlaTable, Dashboard, RowLevelSecurityFilter
+    global SqlaTable, Dashboard, RowLevelSecurityFilter, Slice
     from superset.connectors.sqla.models import RowLevelSecurityFilter, SqlaTable
     from superset.models.dashboard import Dashboard
+    from superset.models.slice import Slice
 
 
 def load_yaml(path: Path) -> dict[str, Any]:
@@ -97,7 +101,7 @@ def apply_roles(config: dict[str, Any]) -> dict[str, Any]:
 
 def user_email(username: str) -> str:
     """Correo sintetico y unico: `ab_user.email` no admite duplicados."""
-    return f"{username}@nexora.example"
+    return f"{username}@example.invalid"
 
 
 def apply_users(config: dict[str, Any], roles: dict[str, Any]) -> None:
@@ -119,8 +123,7 @@ def apply_users(config: dict[str, Any], roles: dict[str, Any]) -> None:
         else:
             user.active = True
             user.roles = [role]
-            if not user.email:
-                user.email = user_email(entry["username"])
+            user.email = user_email(entry["username"])
 
 
 def apply_dashboards(config: dict[str, Any], roles: dict[str, Any]) -> None:
@@ -186,6 +189,8 @@ def check_users(config: dict[str, Any], errors: list[str]) -> None:
             continue
         if not user.active:
             errors.append(f"el usuario {entry['username']} no esta activo")
+        if user.email != user_email(entry["username"]):
+            errors.append(f"el usuario {entry['username']} tiene otro correo")
         actual = {role.name for role in user.roles}
         if actual != {entry["role"]}:
             errors.append(f"el usuario {entry['username']} tiene los roles {sorted(actual)}")
@@ -358,6 +363,166 @@ def check_carrier_queries(configs: list[dict[str, Any]], errors: list[str]) -> N
                 errors.append(f"la RLS de {username} devuelve {foreign} filas ajenas")
 
 
+def superset_base_url() -> str:
+    """URL local de Superset, configurable con SUPERSET_BI_URL."""
+    return os.environ.get("SUPERSET_BI_URL", "http://127.0.0.1:8088").rstrip("/")
+
+
+def request_json(url: str, payload: dict[str, Any], headers: dict[str, str]) -> Any:
+    request = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json", **headers},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=120) as response:
+            return json.load(response)
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="replace")[:500]
+        raise AccessError(f"{url} devolvio HTTP {exc.code}: {detail}") from exc
+    except urllib.error.URLError as exc:
+        raise AccessError(f"no se pudo conectar con {url}: {exc.reason}") from exc
+
+
+def login_token(username: str, password: str) -> str:
+    """Obtiene un token de la API de Superset por usuario y contrasena."""
+    body = request_json(
+        f"{superset_base_url()}/api/v1/security/login",
+        {
+            "username": username,
+            "password": password,
+            "provider": "db",
+            "refresh": False,
+        },
+        {},
+    )
+    token = body.get("access_token") if isinstance(body, dict) else None
+    if not token:
+        raise AccessError(f"la API no devolvio token para {username}")
+    return str(token)
+
+
+def http_auth_headers(username: str) -> dict[str, str]:
+    """Autentica al usuario con SUPERSET_BI_TEST_PASSWORD o con sesion local firmada."""
+    secret = os.environ.get("SUPERSET_BI_TEST_PASSWORD")
+    if secret:
+        return {"Authorization": f"Bearer {login_token(username, secret)}"}
+    user = security_manager.find_user(username=username)
+    if user is None:
+        raise AccessError(f"falta el usuario {username}")
+    app = current_app._get_current_object()
+    serializer = app.session_interface.get_signing_serializer(app)
+    if serializer is None:
+        raise AccessError("no se pudo firmar la sesion local")
+    cookie = serializer.dumps({"_user_id": str(user.id), "_fresh": True})
+    return {"Cookie": f"session={cookie}"}
+
+
+def http_chart_keys(
+    headers: dict[str, str],
+    datasource_id: int,
+    chart_id: int,
+    dashboard_id: int,
+) -> set[str]:
+    """Consulta /api/v1/chart/data pidiendo solo carrier_key y devuelve las claves vistas."""
+    body = request_json(
+        f"{superset_base_url()}/api/v1/chart/data",
+        {
+            "datasource": {"id": datasource_id, "type": "table"},
+            "queries": [
+                {
+                    "columns": ["carrier_key"],
+                    "metrics": [],
+                    "row_limit": 10000,
+                    "filters": [],
+                    "time_range": "No filter",
+                    "granularity": None,
+                    "post_processing": [],
+                    "orderby": [],
+                    "annotation_layers": [],
+                    "extras": {"having": "", "where": ""},
+                }
+            ],
+            "form_data": {
+                "dashboardId": dashboard_id,
+                "slice_id": chart_id,
+                "type": "table",
+                "datasource": f"{datasource_id}__table",
+            },
+            "result_type": "results",
+            "result_format": "json",
+        },
+        headers,
+    )
+    results = body.get("result") if isinstance(body, dict) else None
+    if not results:
+        raise AccessError("la API de chart/data no devolvio resultados")
+    rows = results[0].get("data", [])
+    return {
+        str(row["carrier_key"])
+        for row in rows
+        if isinstance(row, dict) and row.get("carrier_key") is not None
+    }
+
+
+def check_http_carrier_queries(configs: list[dict[str, Any]], errors: list[str]) -> None:
+    """Comprueba por HTTP, en los dos ordenes, que cada carrier solo recibe su carrier_key."""
+    config = next(
+        (item for item in configs if item["dataset"]["table_name"] == "fact_shipments"),
+        None,
+    )
+    if config is None:
+        errors.append("no hay regla RLS sobre fact_shipments")
+        return
+    table = get_table_or_none(config["dataset"])
+    if table is None:
+        errors.append(f"falta el dataset {config['dataset']['table_name']}")
+        return
+    chart = db.session.query(Slice).filter_by(slice_name="Mis envíos").one_or_none()
+    if chart is None:
+        errors.append("falta el chart Mis envíos")
+        return
+    if chart.datasource_id != table.id:
+        errors.append(f"el chart Mis envíos no usa el dataset {table.table_name}")
+        return
+    dashboard = next(
+        (item for item in chart.dashboards if item.slug == "my-operations"),
+        chart.dashboards[0] if chart.dashboards else None,
+    )
+    if dashboard is None:
+        errors.append("el chart Mis envíos no esta en ningun dashboard")
+        return
+    users = config["carrier_key_by_user"]
+    if len(users) < 2:
+        errors.append("se necesitan dos usuarios carrier para la comprobacion HTTP")
+        return
+    usernames = sorted(users)
+    for order in (usernames, list(reversed(usernames))):
+        order_label = "->".join(order)
+        for username in order:
+            expected = users[username]
+            try:
+                keys = http_chart_keys(
+                    http_auth_headers(username),
+                    table.id,
+                    chart.id,
+                    dashboard.id,
+                )
+            except Exception as exc:  # noqa: BLE001
+                errors.append(f"la consulta HTTP de {username} en orden {order_label} fallo: {exc}")
+                continue
+            shown = ", ".join(sorted(keys)) if keys else "(ninguna)"
+            print(f"HTTP orden {order_label} usuario {username}: claves={shown}")
+            foreign = sorted(key for key in keys if key != expected)
+            if foreign:
+                errors.append(f"{username} en orden {order_label} recibio claves ajenas: {foreign}")
+            if expected not in keys:
+                errors.append(
+                    f"{username} en orden {order_label} no recibio su carrier_key {expected}"
+                )
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -410,6 +575,7 @@ def main() -> int:
             check_rls_rendering(rls_configs, errors)
             check_columns(errors)
             check_carrier_queries(rls_configs, errors)
+            check_http_carrier_queries(rls_configs, errors)
         except AccessError as exc:
             db.session.rollback()
             print(f"Error: {exc}", file=sys.stderr)

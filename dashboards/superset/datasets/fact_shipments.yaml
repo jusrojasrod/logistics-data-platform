@@ -6,7 +6,7 @@ description: >-
   modo raw.
 default_endpoint: null
 offset: 0
-cache_timeout: null
+cache_timeout: -1
 catalog: null
 schema: core
 sql: null
