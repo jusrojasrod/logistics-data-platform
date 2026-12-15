@@ -20,10 +20,12 @@ import yaml
 from flask import g
 from sqlalchemy import text
 from superset.app import create_app
-from superset.connectors.sqla.models import SqlaTable
 from superset.extensions import db, security_manager
-from superset.models.dashboard import Dashboard
-from superset.models.row_level_security import RowLevelSecurityFilter
+
+# Los modelos de Superset exigen la app inicializada: se importan en `load_models`.
+SqlaTable: Any = None
+Dashboard: Any = None
+RowLevelSecurityFilter: Any = None
 
 DATASETS = ("mart_operations", "mart_commercial", "mart_governance", "fact_shipments")
 ALLOWED_TABLES = {
@@ -39,6 +41,13 @@ EXPECTED_ASSOCIATIONS = 12
 
 class AccessError(RuntimeError):
     """Error de configuracion o de estado que impide aplicar los accesos."""
+
+
+def load_models() -> None:
+    """Importa los modelos de Superset una vez creada la app."""
+    global SqlaTable, Dashboard, RowLevelSecurityFilter
+    from superset.connectors.sqla.models import RowLevelSecurityFilter, SqlaTable
+    from superset.models.dashboard import Dashboard
 
 
 def load_yaml(path: Path) -> dict[str, Any]:
@@ -86,6 +95,11 @@ def apply_roles(config: dict[str, Any]) -> dict[str, Any]:
     return roles
 
 
+def user_email(username: str) -> str:
+    """Correo sintetico y unico: `ab_user.email` no admite duplicados."""
+    return f"{username}@nexora.example"
+
+
 def apply_users(config: dict[str, Any], roles: dict[str, Any]) -> None:
     password = os.environ.get("SUPERSET_BI_TEST_PASSWORD")
     if not password:
@@ -98,13 +112,15 @@ def apply_users(config: dict[str, Any], roles: dict[str, Any]) -> None:
                 username=entry["username"],
                 first_name=entry["username"],
                 last_name="BI",
-                email="",
+                email=user_email(entry["username"]),
                 role=role,
                 password=password,
             )
         else:
             user.active = True
             user.roles = [role]
+            if not user.email:
+                user.email = user_email(entry["username"])
 
 
 def apply_dashboards(config: dict[str, Any], roles: dict[str, Any]) -> None:
@@ -250,6 +266,8 @@ def check_rls_rendering(configs: list[dict[str, Any]], errors: list[str]) -> Non
             rendered = rendered_rls(table, username)
             if rendered is None:
                 continue
+            if "{{" in rendered or "{%" in rendered:
+                errors.append(f"la RLS de {username} no esta renderizada")
             if carrier_key not in rendered:
                 errors.append(f"la RLS de {username} no filtra por su carrier_key")
             for other in config["carrier_key_by_user"].values():
@@ -276,8 +294,7 @@ def check_columns(errors: list[str]) -> None:
         return
     for name in DATASETS:
         table = tables[name]
-        engine = table.database.get_sqla_engine()
-        with engine.connect() as connection:
+        with table.database.get_sqla_engine() as engine, engine.connect() as connection:
             rows = connection.execute(
                 text(
                     "select column_name from information_schema.columns "
@@ -311,34 +328,34 @@ def check_carrier_queries(configs: list[dict[str, Any]], errors: list[str]) -> N
     if table is None:
         return
     relation = f"{table.schema}.{table.table_name}"
-    engine = table.database.get_sqla_engine()
-    total = scalar(engine, f"select count(*) from {relation}")
-    if total <= 0:
-        errors.append(f"{relation} no tiene filas")
-    for username, carrier_key in sorted(config["carrier_key_by_user"].items()):
-        rendered = rendered_rls(table, username)
-        if not rendered:
-            errors.append(f"el usuario {username} no tiene filtro RLS aplicado")
-            continue
-        own = scalar(
-            engine,
-            f"select count(*) from {relation} where {rendered} and carrier_key = :carrier_key",
-            carrier_key=carrier_key,
-        )
-        foreign = scalar(
-            engine,
-            f"select count(*) from {relation} where {rendered} "
-            "and carrier_key is distinct from :carrier_key",
-            carrier_key=carrier_key,
-        )
-        print(
-            f"Carrier {username}: carrier_key={carrier_key} "
-            f"propio={own} total={total} ajeno={foreign}"
-        )
-        if own <= 0:
-            errors.append(f"la RLS de {username} no devuelve filas de {carrier_key}")
-        if foreign != 0:
-            errors.append(f"la RLS de {username} devuelve {foreign} filas ajenas")
+    with table.database.get_sqla_engine() as engine:
+        total = scalar(engine, f"select count(*) from {relation}")
+        if total <= 0:
+            errors.append(f"{relation} no tiene filas")
+        for username, carrier_key in sorted(config["carrier_key_by_user"].items()):
+            rendered = rendered_rls(table, username)
+            if not rendered:
+                errors.append(f"el usuario {username} no tiene filtro RLS aplicado")
+                continue
+            own = scalar(
+                engine,
+                f"select count(*) from {relation} where {rendered} and carrier_key = :carrier_key",
+                carrier_key=carrier_key,
+            )
+            foreign = scalar(
+                engine,
+                f"select count(*) from {relation} where {rendered} "
+                "and carrier_key is distinct from :carrier_key",
+                carrier_key=carrier_key,
+            )
+            print(
+                f"Carrier {username}: carrier_key={carrier_key} "
+                f"propio={own} total={total} ajeno={foreign}"
+            )
+            if own <= 0:
+                errors.append(f"la RLS de {username} no devuelve filas de {carrier_key}")
+            if foreign != 0:
+                errors.append(f"la RLS de {username} devuelve {foreign} filas ajenas")
 
 
 def parse_args() -> argparse.Namespace:
@@ -375,6 +392,7 @@ def main() -> int:
     args = parse_args()
     app = create_app()
     with app.app_context():
+        load_models()
         try:
             config = load_yaml(args.roles)
             rls_configs = load_rls(args.rls)
