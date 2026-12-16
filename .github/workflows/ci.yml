@@ -34,6 +34,9 @@ jobs:
     services:
       postgres:
         image: postgres:16.4-alpine
+        credentials:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
         env:
           POSTGRES_USER: nexora
           POSTGRES_PASSWORD: nexora
