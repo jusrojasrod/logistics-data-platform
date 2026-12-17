@@ -1,0 +1,219 @@
+table_name: mart_governance
+main_dttm_col: day
+description: >-
+  Agregado diario de gobierno del catálogo: una fila por dataset observado y
+  día. Publica frescura, cumplimiento de SLO, ejecuciones, cobertura de
+  descripción del catálogo y drift; no calcula el DQ Score.
+default_endpoint: null
+offset: 0
+cache_timeout: null
+catalog: null
+schema: marts
+sql: null
+params: null
+template_params: null
+filter_select_enabled: true
+fetch_values_predicate: null
+extra: null
+normalize_columns: false
+always_filter_main_dttm: false
+uuid: e5415f55-8e3d-4890-a067-ba17c47a355b
+metrics:
+- metric_name: catalog_freshness_minutes
+  verbose_name: Frescura del catálogo (minutos)
+  metric_type: null
+  expression: EXTRACT(EPOCH FROM (now() - MAX(dataset_updated_at))) / 60
+  description: >-
+    Minutos transcurridos desde la última actualización del dataset más antiguo
+    del catálogo. Métrica propia de este mart sobre meta.datasets; no es DG-03.
+  d3format: ",.0f"
+  currency: null
+  extra: null
+  warning_text: null
+- metric_name: slo_compliance_pct
+  verbose_name: Cumplimiento de SLO
+  metric_type: null
+  expression: CAST(COUNT(DISTINCT dataset_name) FILTER (WHERE freshness_slo_minutes IS NOT NULL AND EXTRACT(EPOCH FROM (now() - dataset_updated_at)) / 60 <= freshness_slo_minutes) AS NUMERIC) / NULLIF(COUNT(DISTINCT dataset_name) FILTER (WHERE freshness_slo_minutes IS NOT NULL), 0)
+  description: >-
+    Proporción de datasets con SLO definido que están dentro de su umbral de
+    frescura sobre meta.datasets. Sin SLO definido el resultado es nulo.
+  d3format: .1%
+  currency: null
+  extra: null
+  warning_text: null
+- metric_name: catalog_documented_pct
+  verbose_name: Cobertura de descripción del catálogo
+  metric_type: null
+  expression: CAST(COUNT(DISTINCT dataset_name) FILTER (WHERE description_present) AS NUMERIC) / NULLIF(COUNT(DISTINCT dataset_name), 0)
+  description: >-
+    Fracción de datasets del catálogo con descripción presente. Métrica propia
+    de este mart sobre meta.datasets; no es DG-06.
+  d3format: .1%
+  currency: null
+  extra: null
+  warning_text: null
+- metric_name: runs_total_count
+  verbose_name: Ejecuciones totales
+  metric_type: null
+  expression: SUM(runs_total)
+  description: >-
+    Ejecuciones registradas para el dataset en el día. Conteo base del
+    pipeline; no es la tasa de DG-05.
+  d3format: ",.0f"
+  currency: null
+  extra: null
+  warning_text: null
+- metric_name: runs_ok_count
+  verbose_name: Ejecuciones correctas
+  metric_type: null
+  expression: SUM(runs_ok)
+  description: >-
+    Ejecuciones correctas registradas para el dataset en el día. Conteo base
+    del pipeline; no es la tasa de DG-05.
+  d3format: ",.0f"
+  currency: null
+  extra: null
+  warning_text: null
+- metric_name: runs_failed_count
+  verbose_name: Ejecuciones fallidas
+  metric_type: null
+  expression: SUM(runs_failed)
+  description: >-
+    Ejecuciones fallidas registradas para el dataset en el día. Conteo base del
+    pipeline; no es la tasa de DG-05.
+  d3format: ",.0f"
+  currency: null
+  extra: null
+  warning_text: null
+- metric_name: drift_count
+  verbose_name: Drift observado
+  metric_type: null
+  expression: SUM(drift_count_total)
+  description: >-
+    Cambios de esquema observados para el dataset en el día, sumados.
+  d3format: ",.0f"
+  currency: null
+  extra: null
+  warning_text: null
+- metric_name: dq_score_pending
+  verbose_name: DQ Score (sin datos)
+  metric_type: null
+  expression: CAST(NULL AS NUMERIC)
+  description: >-
+    El DQ Score no se calcula en este corte: la métrica es siempre nula y se
+    muestra como sin datos, nunca como cero.
+  d3format: null
+  currency: null
+  extra: null
+  warning_text: null
+columns:
+- column_name: dataset_name
+  verbose_name: Dataset
+  is_dttm: false
+  is_active: true
+  type: TEXT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: null
+  description: Nombre del dataset del catálogo; grano del agregado.
+  python_date_format: null
+  extra: null
+- column_name: day
+  verbose_name: Día
+  is_dttm: true
+  is_active: true
+  type: DATE
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: null
+  description: Día de la fecha de negocio; columna temporal del dataset.
+  python_date_format: null
+  extra: null
+- column_name: dataset_updated_at
+  verbose_name: Actualizado en
+  is_dttm: false
+  is_active: true
+  type: TIMESTAMP WITH TIME ZONE
+  advanced_data_type: null
+  groupby: false
+  filterable: true
+  expression: null
+  description: Marca de tiempo de la última actualización del dataset en el catálogo.
+  python_date_format: null
+  extra: null
+- column_name: description_present
+  verbose_name: Tiene descripción
+  is_dttm: false
+  is_active: true
+  type: BOOLEAN
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: null
+  description: Indica si el dataset del catálogo tiene descripción registrada.
+  python_date_format: null
+  extra: null
+- column_name: freshness_slo_minutes
+  verbose_name: SLO de frescura (minutos)
+  is_dttm: false
+  is_active: true
+  type: INTEGER
+  advanced_data_type: null
+  groupby: false
+  filterable: true
+  expression: null
+  description: Umbral de frescura comprometido para el dataset, en minutos.
+  python_date_format: null
+  extra: null
+- column_name: runs_total
+  verbose_name: Ejecuciones totales
+  is_dttm: false
+  is_active: true
+  type: BIGINT
+  advanced_data_type: null
+  groupby: false
+  filterable: true
+  expression: null
+  description: Ejecuciones registradas para el dataset en el día.
+  python_date_format: null
+  extra: null
+- column_name: runs_ok
+  verbose_name: Ejecuciones correctas
+  is_dttm: false
+  is_active: true
+  type: BIGINT
+  advanced_data_type: null
+  groupby: false
+  filterable: true
+  expression: null
+  description: Ejecuciones correctas del dataset en el día.
+  python_date_format: null
+  extra: null
+- column_name: runs_failed
+  verbose_name: Ejecuciones fallidas
+  is_dttm: false
+  is_active: true
+  type: BIGINT
+  advanced_data_type: null
+  groupby: false
+  filterable: true
+  expression: null
+  description: Ejecuciones fallidas del dataset en el día.
+  python_date_format: null
+  extra: null
+- column_name: drift_count_total
+  verbose_name: Drift acumulado
+  is_dttm: false
+  is_active: true
+  type: BIGINT
+  advanced_data_type: null
+  groupby: false
+  filterable: true
+  expression: null
+  description: Cambios de esquema observados para el dataset en el día.
+  python_date_format: null
+  extra: null
+version: 1.0.0
+database_uuid: 4243893f-90c3-46e5-9bbc-1fb10659a432

@@ -1,0 +1,20 @@
+version: 1
+copy_permissions_from: Gamma
+roles:
+  - name: Operaciones
+  - name: Comercial
+  - name: Finanzas
+  - name: Gobierno
+  - name: Carrier_Externo
+users:
+  - {username: bi_operations, role: Operaciones}
+  - {username: bi_commercial, role: Comercial}
+  - {username: bi_finance, role: Finanzas}
+  - {username: bi_governance, role: Gobierno}
+  - {username: bi_carrier_alpha, role: Carrier_Externo}
+  - {username: bi_carrier_beta, role: Carrier_Externo}
+dashboard_roles:
+  operations-overview: [Operaciones, Comercial, Finanzas, Gobierno]
+  commercial-profitability: [Comercial, Finanzas, Gobierno]
+  data-quality: [Operaciones, Comercial, Finanzas, Gobierno]
+  my-operations: [Carrier_Externo]

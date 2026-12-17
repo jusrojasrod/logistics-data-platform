@@ -1,0 +1,29 @@
+slice_name: Cobertura documental del catálogo
+description: >-
+  Métrica propia del mart de gobierno: proporción de datasets del catálogo con
+  descripción registrada entre los datasets distintos observados. Se publica
+  como cobertura documental observada y no es DG-06.
+certified_by: null
+certification_details: null
+viz_type: big_number_total
+params:
+  viz_type: big_number_total
+  metric: catalog_documented_pct
+  adhoc_filters:
+  - clause: WHERE
+    subject: day
+    operator: TEMPORAL_RANGE
+    comparator: No filter
+    expressionType: SIMPLE
+  time_grain_sqla: P1D
+  show_trend_line: false
+  y_axis_format: .1%
+  header_font_size: 0.4
+  subheader_font_size: 0.15
+  subtitle: Cobertura del catálogo
+  extra_form_data: {}
+query_context: null
+cache_timeout: null
+uuid: d0560bd7-458b-4f37-87e3-0a0604115bcf
+version: 1.0.0
+dataset_uuid: e5415f55-8e3d-4890-a067-ba17c47a355b

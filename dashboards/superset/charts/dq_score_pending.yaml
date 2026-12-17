@@ -1,0 +1,27 @@
+slice_name: DQ Score (sin datos)
+description: >-
+  El DQ Score no tiene fuente en este corte: la métrica es nula y no se
+  publica un número ni un umbral.
+certified_by: null
+certification_details: null
+viz_type: big_number_total
+params:
+  viz_type: big_number_total
+  metric: dq_score_pending
+  adhoc_filters:
+  - clause: WHERE
+    subject: day
+    operator: TEMPORAL_RANGE
+    comparator: No filter
+    expressionType: SIMPLE
+  time_grain_sqla: P1D
+  show_trend_line: false
+  header_font_size: 0.4
+  subheader_font_size: 0.15
+  subtitle: DQ Score
+  extra_form_data: {}
+query_context: null
+cache_timeout: null
+uuid: b9b51869-a07e-4134-ac28-ef95a59eebfa
+version: 1.0.0
+dataset_uuid: e5415f55-8e3d-4890-a067-ba17c47a355b

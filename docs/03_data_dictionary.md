@@ -1029,7 +1029,9 @@ order by month;
 
 ### 10.3 Permisos de lectura
 
-La carpeta `marts` de `dbt/dbt_project.yml` declara `+grants: {select: ['bi_reader']}`: en cada `dbt build`, dbt vuelve a conceder `SELECT` sobre los marts al rol de solo lectura `bi_reader`, que es el usuario de la conexión de Superset. `bi_reader` no recibe permisos sobre `raw`, `stg`, `quarantine` ni `core` desde dbt.
+La carpeta `marts` de `dbt/dbt_project.yml` declara `+grants: {select: ['bi_reader']}`: en cada `dbt build`, dbt vuelve a conceder `SELECT` sobre los marts al rol de solo lectura `bi_reader`, que es el usuario de la conexión de Superset.
+
+La carpeta `core` declara un `+post-hook` que concede `SELECT` a `bi_reader` únicamente cuando `this.name == 'fact_shipments'`; así el dataset de detalle puede consultar `core.fact_shipments` (`SELECT` = `t`, `INSERT` = `f`) y el resto de `core`, `raw` y `stg` queda fuera del BI.
 
 ```sql
 select grantee, privilege_type

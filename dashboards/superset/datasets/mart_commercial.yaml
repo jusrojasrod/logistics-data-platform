@@ -1,0 +1,376 @@
+table_name: mart_commercial
+main_dttm_col: month
+description: >-
+  Agregado mensual comercial: una fila por mes, cliente, ruta y moneda. Suma
+  ingresos facturados, costos de carrier y de flota propia y conteos de envíos;
+  las métricas monetarias se agrupan siempre por moneda y no se convierten.
+default_endpoint: null
+offset: 0
+cache_timeout: null
+catalog: null
+schema: marts
+sql: null
+params: null
+template_params: null
+filter_select_enabled: true
+fetch_values_predicate: null
+extra: null
+normalize_columns: false
+always_filter_main_dttm: false
+uuid: 2bc6a5f6-d900-4e3a-8378-6af444879b7d
+metrics:
+- metric_name: billed_revenue
+  verbose_name: Ingreso facturado
+  metric_type: null
+  expression: SUM(billed_revenue_amount)
+  description: >-
+    FI-01 Ingreso facturado: suma del importe facturado en la moneda de la fila.
+  d3format: ",.2f"
+  currency: null
+  extra: null
+  warning_text: null
+- metric_name: carrier_cost
+  verbose_name: Costo carrier
+  metric_type: null
+  expression: SUM(carrier_cost_amount)
+  description: >-
+    FI-02 Costo de carrier: suma del costo liquidado al carrier en la moneda de
+    la fila.
+  d3format: ",.2f"
+  currency: null
+  extra: null
+  warning_text: null
+- metric_name: own_fleet_cost
+  verbose_name: Costo de flota propia
+  metric_type: null
+  expression: SUM(own_fleet_cost_amount)
+  description: >-
+    FI-03 Costo de flota propia: suma del costo de los envíos operados con
+    flota propia en la moneda de la fila.
+  d3format: ",.2f"
+  currency: null
+  extra: null
+  warning_text: null
+- metric_name: logistics_cost
+  verbose_name: Costo logístico total
+  metric_type: null
+  expression: SUM(carrier_cost_amount + own_fleet_cost_amount)
+  description: >-
+    FI-04 Costo logístico total: suma del costo de carrier más el de flota
+    propia en la moneda de la fila.
+  d3format: ",.2f"
+  currency: null
+  extra: null
+  warning_text: null
+- metric_name: gross_margin
+  verbose_name: Margen bruto
+  metric_type: null
+  expression: SUM(billed_revenue_amount - carrier_cost_amount - own_fleet_cost_amount)
+  description: >-
+    FI-05 Margen bruto: ingreso facturado menos costo logístico total. Un valor
+    negativo es un margen legítimo y se publica tal cual.
+  d3format: ",.2f"
+  currency: null
+  extra: null
+  warning_text: null
+- metric_name: gross_margin_pct
+  verbose_name: Margen bruto %
+  metric_type: null
+  expression: CASE WHEN SUM(billed_revenue_amount) <= 0 THEN NULL ELSE CAST(SUM(billed_revenue_amount - carrier_cost_amount - own_fleet_cost_amount) AS NUMERIC) / SUM(billed_revenue_amount) END
+  description: >-
+    FI-06 Margen bruto %: margen bruto sobre ingreso facturado; nulo si el
+    ingreso es menor o igual que cero, nunca 0.
+  d3format: .1%
+  currency: null
+  extra: null
+  warning_text: null
+- metric_name: cost_per_shipment
+  verbose_name: Costo por envío
+  metric_type: null
+  expression: CAST(SUM(carrier_cost_amount + own_fleet_cost_amount) AS NUMERIC) / NULLIF(SUM(shipment_count), 0)
+  description: >-
+    FI-07 Costo por envío: costo logístico total entre envíos del grano. Sin
+    envíos el resultado es nulo y se muestra como sin datos.
+  d3format: ",.2f"
+  currency: null
+  extra: null
+  warning_text: null
+- metric_name: invoice_accuracy_pct
+  verbose_name: Exactitud de factura
+  metric_type: null
+  expression: 1 - CAST(SUM(invoice_variance_abs_amount) AS NUMERIC) / NULLIF(SUM(invoice_tariff_positive_amount), 0)
+  description: >-
+    FI-10 Exactitud de factura: uno menos la desviación absoluta entre la
+    tarifa facturada y la acordada, sobre la tarifa positiva facturada. Sin
+    tarifa facturada el resultado es nulo y se muestra como sin datos.
+  d3format: .1%
+  currency: null
+  extra: null
+  warning_text: null
+columns:
+- column_name: month
+  verbose_name: Mes
+  is_dttm: true
+  is_active: true
+  type: DATE
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: null
+  description: Mes de la fecha de negocio; columna temporal del dataset.
+  python_date_format: null
+  extra: null
+- column_name: customer_key
+  verbose_name: Clave de cliente
+  is_dttm: false
+  is_active: true
+  type: TEXT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: null
+  description: Clave de la dimensión de cliente; nula si el cliente no se resolvió.
+  python_date_format: null
+  extra: null
+- column_name: route_key
+  verbose_name: Clave de ruta
+  is_dttm: false
+  is_active: true
+  type: TEXT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: null
+  description: Clave de la dimensión de ruta.
+  python_date_format: null
+  extra: null
+- column_name: currency_code
+  verbose_name: Moneda
+  is_dttm: false
+  is_active: true
+  type: TEXT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: null
+  description: Código ISO de la moneda de los importes de la fila; no se convierten.
+  python_date_format: null
+  extra: null
+- column_name: shipment_count
+  verbose_name: Envíos
+  is_dttm: false
+  is_active: true
+  type: BIGINT
+  advanced_data_type: null
+  groupby: false
+  filterable: true
+  expression: null
+  description: Envíos del grano; denominador del costo por envío.
+  python_date_format: null
+  extra: null
+- column_name: closed_shipments
+  verbose_name: Envíos cerrados
+  is_dttm: false
+  is_active: true
+  type: BIGINT
+  advanced_data_type: null
+  groupby: false
+  filterable: true
+  expression: null
+  description: Envíos cerrados del grano.
+  python_date_format: null
+  extra: null
+- column_name: otif_shipments
+  verbose_name: Envíos OTIF
+  is_dttm: false
+  is_active: true
+  type: BIGINT
+  advanced_data_type: null
+  groupby: false
+  filterable: true
+  expression: null
+  description: Envíos cerrados a tiempo y completos del grano.
+  python_date_format: null
+  extra: null
+- column_name: on_time_shipments
+  verbose_name: Envíos a tiempo
+  is_dttm: false
+  is_active: true
+  type: BIGINT
+  advanced_data_type: null
+  groupby: false
+  filterable: true
+  expression: null
+  description: Envíos cerrados entregados a tiempo del grano.
+  python_date_format: null
+  extra: null
+- column_name: in_full_shipments
+  verbose_name: Envíos completos
+  is_dttm: false
+  is_active: true
+  type: BIGINT
+  advanced_data_type: null
+  groupby: false
+  filterable: true
+  expression: null
+  description: Envíos cerrados entregados completos del grano.
+  python_date_format: null
+  extra: null
+- column_name: invoice_line_count
+  verbose_name: Líneas de factura
+  is_dttm: false
+  is_active: true
+  type: BIGINT
+  advanced_data_type: null
+  groupby: false
+  filterable: true
+  expression: null
+  description: Líneas de factura del grano.
+  python_date_format: null
+  extra: null
+- column_name: billed_revenue_amount
+  verbose_name: Importe facturado
+  is_dttm: false
+  is_active: true
+  type: NUMERIC
+  advanced_data_type: null
+  groupby: false
+  filterable: true
+  expression: null
+  description: Importe facturado del grano en la moneda de la fila.
+  python_date_format: null
+  extra: null
+- column_name: invoice_tariff_amount
+  verbose_name: Tarifa facturada
+  is_dttm: false
+  is_active: true
+  type: NUMERIC
+  advanced_data_type: null
+  groupby: false
+  filterable: true
+  expression: null
+  description: Importe de tarifa de las líneas de factura del grano.
+  python_date_format: null
+  extra: null
+- column_name: invoice_tax_amount
+  verbose_name: Impuesto facturado
+  is_dttm: false
+  is_active: true
+  type: NUMERIC
+  advanced_data_type: null
+  groupby: false
+  filterable: true
+  expression: null
+  description: Importe de impuesto de las líneas de factura del grano.
+  python_date_format: null
+  extra: null
+- column_name: invoice_tariff_positive_amount
+  verbose_name: Tarifa positiva facturada
+  is_dttm: false
+  is_active: true
+  type: NUMERIC
+  advanced_data_type: null
+  groupby: false
+  filterable: true
+  expression: null
+  description: Suma de tarifas positivas facturadas; denominador de la exactitud de factura.
+  python_date_format: null
+  extra: null
+- column_name: invoice_variance_abs_amount
+  verbose_name: Desviación absoluta de factura
+  is_dttm: false
+  is_active: true
+  type: NUMERIC
+  advanced_data_type: null
+  groupby: false
+  filterable: true
+  expression: null
+  description: Desviación absoluta entre tarifa facturada y acordada del grano.
+  python_date_format: null
+  extra: null
+- column_name: settlement_line_count
+  verbose_name: Líneas de liquidación
+  is_dttm: false
+  is_active: true
+  type: BIGINT
+  advanced_data_type: null
+  groupby: false
+  filterable: true
+  expression: null
+  description: Líneas de liquidación de carrier del grano.
+  python_date_format: null
+  extra: null
+- column_name: settlement_payable_amount
+  verbose_name: Importe liquidado
+  is_dttm: false
+  is_active: true
+  type: NUMERIC
+  advanced_data_type: null
+  groupby: false
+  filterable: true
+  expression: null
+  description: Importe liquidado al carrier del grano en la moneda de la fila.
+  python_date_format: null
+  extra: null
+- column_name: settlement_deduction_amount
+  verbose_name: Deducción de liquidación
+  is_dttm: false
+  is_active: true
+  type: NUMERIC
+  advanced_data_type: null
+  groupby: false
+  filterable: true
+  expression: null
+  description: Deducciones aplicadas en la liquidación del grano.
+  python_date_format: null
+  extra: null
+- column_name: settlement_fuel_surcharge_amount
+  verbose_name: Recargo de combustible
+  is_dttm: false
+  is_active: true
+  type: NUMERIC
+  advanced_data_type: null
+  groupby: false
+  filterable: true
+  expression: null
+  description: Recargo de combustible de la liquidación del grano.
+  python_date_format: null
+  extra: null
+- column_name: carrier_cost_amount
+  verbose_name: Costo carrier
+  is_dttm: false
+  is_active: true
+  type: NUMERIC
+  advanced_data_type: null
+  groupby: false
+  filterable: true
+  expression: null
+  description: Costo liquidado al carrier del grano, ya neto de deducciones.
+  python_date_format: null
+  extra: null
+- column_name: shipment_cost_line_count
+  verbose_name: Líneas de costo de envío
+  is_dttm: false
+  is_active: true
+  type: BIGINT
+  advanced_data_type: null
+  groupby: false
+  filterable: true
+  expression: null
+  description: Líneas de costo de envío del grano.
+  python_date_format: null
+  extra: null
+- column_name: own_fleet_cost_amount
+  verbose_name: Costo de flota propia
+  is_dttm: false
+  is_active: true
+  type: NUMERIC
+  advanced_data_type: null
+  groupby: false
+  filterable: true
+  expression: null
+  description: Costo de flota propia del grano en la moneda de la fila.
+  python_date_format: null
+  extra: null
+version: 1.0.0
+database_uuid: 4243893f-90c3-46e5-9bbc-1fb10659a432

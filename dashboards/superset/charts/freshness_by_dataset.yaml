@@ -1,0 +1,47 @@
+slice_name: Frescura del catálogo por dataset
+description: >-
+  Métrica propia del mart de gobierno: minutos transcurridos desde la última
+  actualización registrada en el catálogo, por dataset. Se publica como
+  frescura observada del catálogo y no es DG-03.
+certified_by: null
+certification_details: null
+viz_type: echarts_timeseries_bar
+params:
+  viz_type: echarts_timeseries_bar
+  x_axis: dataset_name
+  time_grain_sqla: null
+  x_axis_sort_asc: true
+  metrics:
+  - catalog_freshness_minutes
+  groupby: [dataset_name]
+  adhoc_filters:
+  - clause: WHERE
+    subject: day
+    operator: TEMPORAL_RANGE
+    comparator: No filter
+    expressionType: SIMPLE
+  order_desc: false
+  row_limit: 100
+  truncate_metric: true
+  show_empty_columns: true
+  comparison_type: values
+  annotation_layers: []
+  x_axis_title: Dataset
+  x_axis_title_margin: 15
+  y_axis_title: Minutos
+  y_axis_title_margin: 50
+  y_axis_title_position: Left
+  seriesType: bar
+  show_legend: false
+  rich_tooltip: true
+  y_axis_format: ",.1f"
+  truncateXAxis: true
+  y_axis_bounds:
+  - null
+  - null
+  extra_form_data: {}
+query_context: null
+cache_timeout: null
+uuid: d599f443-3e83-4fbe-8b09-07a6ee898d69
+version: 1.0.0
+dataset_uuid: e5415f55-8e3d-4890-a067-ba17c47a355b
