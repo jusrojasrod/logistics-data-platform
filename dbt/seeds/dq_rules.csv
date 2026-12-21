@@ -7,8 +7,8 @@ DQ-005,`customer_id` existe en `dim_customer`,Integridad,integridad_referencial,
 DQ-006a,Frescura batch < 26 h,Frescura,frescura,100,%,100 %,medium,Alerta,false,meta.datasets,docs/06_quality_rules.md §3
 DQ-006b,Frescura API < 2 h,Frescura,frescura,100,%,100 %,medium,Alerta,false,meta.api_runs,docs/06_quality_rules.md §3
 DQ-006c,Frescura streaming < 5 min,Frescura,frescura,100,%,100 %,medium,Alerta,false,streaming,docs/06_quality_rules.md §3
-DQ-007,Volumen diario dentro de ±30 % de la mediana de 7 días,Consistencia,conformidad,100,%,100 %,medium,Alerta,false,raw,docs/06_quality_rules.md §3
-DQ-008,Campos esperados presentes en el JSON de API,Consistencia,conformidad,100,%,100 %,high,Bloqueo + alerta,true,raw.api_payloads,docs/06_quality_rules.md §3
+DQ-007,Volumen diario dentro de ±30 % de la mediana de 7 días,Consistencia,,100,%,100 %,medium,Alerta,false,raw,docs/06_quality_rules.md §3
+DQ-008,Campos esperados presentes en el JSON de API,Consistencia,,100,%,100 %,high,Bloqueo + alerta,true,raw.api_payloads,docs/06_quality_rules.md §3
 DQ-009,`invoice_line_id` único,Unicidad,unicidad,100,%,100 %,high,Deduplicar,false,stg.stg_erp__invoice_lines_validated.invoice_line_id,docs/06_quality_rules.md §3
 DQ-010,Moneda en el conjunto permitido,Validez,validez,100,%,100 %,high,Cuarentena,false,stg.stg_*__*_validated.currency_code,docs/06_quality_rules.md §3
 DQ-011,`promised_delivery_ts` no nulo,Completitud,completitud,99,%,99 %,medium,Alerta,false,stg.stg_tms__shipments_validated.promised_delivery_ts,docs/06_quality_rules.md §3
