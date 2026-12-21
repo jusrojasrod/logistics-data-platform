@@ -1,0 +1,25 @@
+role_name,dataset_name,table_schema,table_name,permission,row_filter,masking,pii_access,source_policy
+Admin,mart_operations,marts,mart_operations,read,,not_applicable,total,docs/05 §6 Operación: Total
+Admin,mart_commercial,marts,mart_commercial,read,,not_applicable,total,docs/05 §6 Comercial: Total; Finanzas: Total
+Admin,mart_governance,marts,mart_governance,read,,not_applicable,total,docs/05 §6 Gobierno: Total
+Admin,fact_shipments,core,fact_shipments,read,,not_applicable,total,docs/05 §6 Operación: Total
+Operaciones,mart_operations,marts,mart_operations,read,,not_applicable,masked,docs/05 §6 Operación: Total
+Operaciones,mart_commercial,marts,mart_commercial,none,,not_applicable,masked,docs/05 §6 Comercial: Lectura; Finanzas: Sin acceso
+Operaciones,mart_governance,marts,mart_governance,read,,not_applicable,masked,docs/05 §6 Gobierno: Lectura
+Operaciones,fact_shipments,core,fact_shipments,none,,not_applicable,masked,docs/05 §6 Operación: Total
+Comercial,mart_operations,marts,mart_operations,read,,not_applicable,masked,docs/05 §6 Operación: Lectura
+Comercial,mart_commercial,marts,mart_commercial,read,,not_applicable,masked,docs/05 §6 Comercial: Total; Finanzas: Lectura
+Comercial,mart_governance,marts,mart_governance,read,,not_applicable,masked,docs/05 §6 Gobierno: Lectura
+Comercial,fact_shipments,core,fact_shipments,none,,not_applicable,masked,docs/05 §6 Operación: Lectura
+Finanzas,mart_operations,marts,mart_operations,read,,not_applicable,masked,docs/05 §6 Operación: Lectura
+Finanzas,mart_commercial,marts,mart_commercial,read,,not_applicable,masked,docs/05 §6 Comercial: Lectura; Finanzas: Total
+Finanzas,mart_governance,marts,mart_governance,read,,not_applicable,masked,docs/05 §6 Gobierno: Lectura
+Finanzas,fact_shipments,core,fact_shipments,none,,not_applicable,masked,docs/05 §6 Operación: Lectura
+Gobierno,mart_operations,marts,mart_operations,read,,not_applicable,audited,docs/05 §6 Operación: Lectura
+Gobierno,mart_commercial,marts,mart_commercial,read,,not_applicable,audited,docs/05 §6 Comercial: Lectura; Finanzas: Lectura
+Gobierno,mart_governance,marts,mart_governance,read,,not_applicable,audited,docs/05 §6 Gobierno: Total
+Gobierno,fact_shipments,core,fact_shipments,none,,not_applicable,audited,docs/05 §6 Operación: Lectura
+Carrier_Externo,mart_operations,marts,mart_operations,none,,not_applicable,none,docs/05 §6 Operación: Solo sus envíos
+Carrier_Externo,mart_commercial,marts,mart_commercial,none,,not_applicable,none,docs/05 §6 Comercial: Sin acceso; Finanzas: Sin acceso
+Carrier_Externo,mart_governance,marts,mart_governance,none,,not_applicable,none,docs/05 §6 Gobierno: Sin acceso
+Carrier_Externo,fact_shipments,core,fact_shipments,read,"carrier_key = '{{ user_carrier_keys.get(current_username(), '') }}'",not_applicable,none,docs/05 §6 Operación: Solo sus envíos

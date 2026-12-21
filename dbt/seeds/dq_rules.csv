@@ -1,0 +1,18 @@
+rule_id,rule_name,dimension,score_component,threshold_value,threshold_unit,threshold,severity,action,blocks_pipeline,scope,reference
+DQ-001,`shipment_id` no nulo y único,Unicidad,unicidad,100,%,100 %,high,Cuarentena,false,core.fact_shipments.shipment_id,docs/06_quality_rules.md §3
+DQ-002,`delivered_at >= picked_up_at`,Consistencia,conformidad,100,%,100 %,high,Cuarentena,false,core.fact_shipments,docs/06_quality_rules.md §3
+DQ-003,`weight_kg` entre 0.1 y 40 000,Validez,validez,99.5,%,99.5 %,medium,Alerta,false,stg.stg_tms__shipments_validated.delivered_weight_kg,docs/06_quality_rules.md §3
+DQ-004,`carrier_id` existe en `dim_carrier`,Integridad,integridad_referencial,100,%,100 %,medium,Inferido + alerta,false,core.fact_shipments.carrier_id,docs/06_quality_rules.md §3
+DQ-005,`customer_id` existe en `dim_customer`,Integridad,integridad_referencial,100,%,100 %,medium,Inferido + alerta,false,core.fact_shipments.customer_id,docs/06_quality_rules.md §3
+DQ-006a,Frescura batch < 26 h,Frescura,frescura,100,%,100 %,medium,Alerta,false,meta.datasets,docs/06_quality_rules.md §3
+DQ-006b,Frescura API < 2 h,Frescura,frescura,100,%,100 %,medium,Alerta,false,meta.api_runs,docs/06_quality_rules.md §3
+DQ-006c,Frescura streaming < 5 min,Frescura,frescura,100,%,100 %,medium,Alerta,false,streaming,docs/06_quality_rules.md §3
+DQ-007,Volumen diario dentro de ±30 % de la mediana de 7 días,Consistencia,conformidad,100,%,100 %,medium,Alerta,false,raw,docs/06_quality_rules.md §3
+DQ-008,Campos esperados presentes en el JSON de API,Consistencia,conformidad,100,%,100 %,high,Bloqueo + alerta,true,raw.api_payloads,docs/06_quality_rules.md §3
+DQ-009,`invoice_line_id` único,Unicidad,unicidad,100,%,100 %,high,Deduplicar,false,stg.stg_erp__invoice_lines_validated.invoice_line_id,docs/06_quality_rules.md §3
+DQ-010,Moneda en el conjunto permitido,Validez,validez,100,%,100 %,high,Cuarentena,false,stg.stg_*__*_validated.currency_code,docs/06_quality_rules.md §3
+DQ-011,`promised_delivery_ts` no nulo,Completitud,completitud,99,%,99 %,medium,Alerta,false,stg.stg_tms__shipments_validated.promised_delivery_ts,docs/06_quality_rules.md §3
+DQ-012,PII no expuesta a roles no autorizados,Seguridad,,100,%,100 %,critical,Bloqueo + alerta,true,"core.dim_driver, marts",docs/06_quality_rules.md §3
+DQ-013,`settlement_line_id` único,Unicidad,unicidad,100,%,100 %,high,Deduplicar,false,stg.stg_erp__carrier_settlements_validated.settlement_line_id,docs/06_quality_rules.md §3
+DQ-014,`tender_id` único y con respuesta o marca de expiración,Completitud,completitud,100,%,100 %,medium,Alerta,false,core.fact_carrier_tenders.tender_id,docs/06_quality_rules.md §3
+DQ-015,Miembros inferidos con más de 7 días,Consistencia,conformidad,0,count,0,medium,Alerta,false,"core.dim_vehicle, core.dim_driver",docs/06_quality_rules.md §3
