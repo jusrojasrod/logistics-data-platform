@@ -32,8 +32,8 @@ PLAN_COMPONENTS: dict[str, str | None] = {
     "DQ-006a": "frescura",
     "DQ-006b": "frescura",
     "DQ-006c": "frescura",
-    "DQ-007": "conformidad",
-    "DQ-008": "conformidad",
+    "DQ-007": None,
+    "DQ-008": None,
     "DQ-009": "unicidad",
     "DQ-010": "validez",
     "DQ-011": "completitud",
@@ -42,6 +42,17 @@ PLAN_COMPONENTS: dict[str, str | None] = {
     "DQ-014": "completitud",
     "DQ-015": "conformidad",
 }
+
+UNSCORED: frozenset[str] = frozenset({"DQ-007", "DQ-008", "DQ-012"})
+
+# Lista simulada de information_schema.columns: tablas batch y de API mezcladas.
+CORE_TABLES: list[str] = [
+    "core_api__shipments",
+    "fact_shipments",
+    "core_api__carrier_incidents",
+    "dim_customer",
+    "fact_invoices",
+]
 
 
 def _seed_rows() -> list[dict[str, str]]:
@@ -90,7 +101,9 @@ class FakeCursor:
     def execute(self, statement: Any, params: Any = None) -> None:
         text = statement.as_string(None)
         self.conn.log.append(("execute", text))
-        if text.startswith("select rule_id"):
+        if "from information_schema.columns" in text and text.startswith("select table_name"):
+            self._rows = [(name,) for name in self.conn.core_tables]
+        elif text.startswith("select rule_id"):
             names = [
                 "rule_id",
                 "rule_name",
@@ -124,6 +137,7 @@ class FakeConn:
         self.log: list[tuple[str, Any]] = []
         self.rule_rows = rule_rows if rule_rows is not None else _seed_rows()
         self.observation: tuple[Any, ...] | None = (Decimal("100"), 5)
+        self.core_tables: list[str] = list(CORE_TABLES)
         self.depth = 0
 
     @contextmanager
@@ -193,7 +207,7 @@ def test_fetch_rules_reads_meta_dq_rules() -> None:
     assert 'from "meta"."dq_rules"' in conn.log[0][1]
 
 
-def test_every_rule_has_a_read_only_check_over_published_or_ingested_layers() -> None:
+def test_every_rule_has_a_read_only_check() -> None:
     assert set(quality.RULE_CHECKS) == set(quality.RULE_IDS)
     for rule_id, check in quality.RULE_CHECKS.items():
         if rule_id == "DQ-006c":
@@ -205,9 +219,93 @@ def test_every_rule_has_a_read_only_check_over_published_or_ingested_layers() ->
             assert verb not in text, rule_id
         assert any(
             marker in text
-            for layer in ("core", "marts", "raw", "meta")
+            for layer in ("core", "marts", "raw", "information_schema")
             for marker in (f"{layer}.", f'"{layer}".')
         ), rule_id
+
+
+def test_no_scoring_rule_reads_raw_or_meta(rules) -> None:
+    scoring = {rule_id for rule_id, rule in rules.items() if rule.score_component is not None}
+    assert scoring == set(quality.RULE_IDS) - UNSCORED
+    for rule_id in scoring:
+        check = quality.RULE_CHECKS[rule_id]
+        assert not quality.check_reads_layers(check, ("raw", "meta")), rule_id
+        text = check.query.as_string(None).lower() if check.query is not None else ""
+        assert "raw." not in text and "meta." not in text, rule_id
+        assert not check.dataset_name.startswith(("raw", "meta")), rule_id
+    # DQ-007 y DQ-008 siguen leyendo raw, pero no puntúan.
+    for rule_id in ("DQ-007", "DQ-008"):
+        assert quality.check_reads_layers(quality.RULE_CHECKS[rule_id], ("raw",)), rule_id
+
+
+def test_register_rejects_a_scoring_rule_that_reads_raw() -> None:
+    rows = [
+        {**row, "score_component": "conformidad"} if row["rule_id"] == "DQ-007" else row
+        for row in _seed_rows()
+    ]
+    with pytest.raises(ValueError, match="raw ni meta"):
+        quality.register_rules(rows)
+
+
+def test_freshness_tables_come_from_information_schema_split_by_prefix() -> None:
+    batch = quality.RULE_CHECKS["DQ-006a"]
+    api = quality.RULE_CHECKS["DQ-006b"]
+    for check in (batch, api):
+        text = check.query.as_string(None)
+        assert "information_schema.columns" in text
+        assert "table_schema = 'core'" in text and "column_name = 'ingested_at'" in text
+    assert batch.freshness == quality.FreshnessScope(api=False, slo_minutes=1560)
+    assert api.freshness == quality.FreshnessScope(api=True, slo_minutes=120)
+    assert quality.split_freshness_tables(CORE_TABLES, batch.freshness) == (
+        "dim_customer",
+        "fact_invoices",
+        "fact_shipments",
+    )
+    assert quality.split_freshness_tables(CORE_TABLES, api.freshness) == (
+        "core_api__carrier_incidents",
+        "core_api__shipments",
+    )
+
+
+def test_freshness_rules_query_only_core_tables_of_their_scope(rules) -> None:
+    conn = FakeConn()
+    conn.observation = (Decimal("100"), 3)
+    batch = quality.evaluate_rule(conn, rules["DQ-006a"])
+    listing, query = (entry[1] for entry in conn.log)
+    assert listing.startswith("select table_name from information_schema.columns")
+    for table in ("dim_customer", "fact_invoices", "fact_shipments"):
+        assert f'"core"."{table}"' in query
+    assert "core_api__" not in query
+    assert "interval '1560 minutes'" in query
+    assert "raw" not in query and "meta" not in query
+    assert batch == quality.Observation("DQ-006a", "core", Decimal("100"), 3)
+
+    conn = FakeConn()
+    conn.observation = (Decimal("50"), 2)
+    api = quality.evaluate_rule(conn, rules["DQ-006b"])
+    query = conn.log[-1][1]
+    assert '"core"."core_api__shipments"' in query
+    assert '"core"."core_api__carrier_incidents"' in query
+    assert '"fact_shipments"' not in query and '"dim_customer"' not in query
+    assert "interval '120 minutes'" in query
+    assert "raw" not in query and "meta" not in query
+    assert api == quality.Observation("DQ-006b", "core.core_api__*", Decimal("50"), 2)
+
+
+def test_freshness_rule_without_tables_is_not_evaluated(rules) -> None:
+    conn = FakeConn()
+    conn.core_tables = ["fact_shipments"]
+    observation = quality.evaluate_rule(conn, rules["DQ-006b"])
+    assert observation.rows_evaluated == 0 and observation.value is None
+    assert len(conn.log) == 1  # solo la lista de information_schema.columns
+
+
+def test_dq_012_reads_dim_driver_and_marts_through_information_schema() -> None:
+    check = quality.RULE_CHECKS["DQ-012"]
+    text = check.query.as_string(None)
+    assert "from core.dim_driver" in text
+    assert "from information_schema.columns where table_schema = 'marts'" in text
+    assert check.dataset_name == "core.dim_driver, marts"
 
 
 # --- Weights and scoring --------------------------------------------------------------
@@ -264,18 +362,41 @@ def test_dq_012_does_not_score(rules) -> None:
     assert quality.dq_score(components) == Decimal("100.0000")
     by_id = {o.rule.rule_id: o for o in outcomes}
     assert by_id["DQ-012"].rule.score_component is None
-    assert quality.scored_rows(outcomes) == 10 * 15  # 17 - DQ-012 - DQ-006c
+    assert quality.scored_rows(outcomes) == 10 * 13  # 17 - DQ-007/008/012 - DQ-006c
+
+
+def test_dq_007_and_dq_008_do_not_score(rules) -> None:
+    outcomes = quality.evaluate_rules(None, rules, make_evaluator(failing={"DQ-007", "DQ-008"}))
+    by_id = {o.rule.rule_id: o for o in outcomes}
+    for rule_id in UNSCORED:
+        assert by_id[rule_id].rule.score_component is None
+    assert by_id["DQ-007"].met is False and by_id["DQ-008"].met is False
+    components = quality.component_scores(outcomes)
+    assert all(value == Decimal("100.0000") for value in components.values())
+    assert quality.dq_score(components) == Decimal("100.0000")
+    assert quality.scored_rows(outcomes) == 10 * 13
+    assert {o.rule.rule_id for o in outcomes if o.met is False} == {"DQ-007", "DQ-008"}
+
+
+def test_conformidad_is_dq_002_and_dq_015(rules) -> None:
+    assert {
+        rule_id for rule_id, rule in rules.items() if rule.score_component == "conformidad"
+    } == {"DQ-002", "DQ-015"}
+    outcomes = quality.evaluate_rules(None, rules, make_evaluator(failing={"DQ-015"}))
+    assert quality.component_scores(outcomes)["conformidad"] == Decimal("50.0000")
 
 
 def test_dq_score_weights_component_means(rules) -> None:
-    # conformidad: DQ-002, DQ-007, DQ-008, DQ-015 → una de cuatro falla = 75.
+    # conformidad: DQ-002, DQ-015 → una de dos falla = 50 (DQ-007 falla y no cuenta).
     # validez: DQ-003, DQ-010 → una de dos falla = 50.
-    outcomes = quality.evaluate_rules(None, rules, make_evaluator(failing={"DQ-007", "DQ-010"}))
+    outcomes = quality.evaluate_rules(
+        None, rules, make_evaluator(failing={"DQ-002", "DQ-007", "DQ-010"})
+    )
     components = quality.component_scores(outcomes)
-    assert components["conformidad"] == Decimal("75.0000")
+    assert components["conformidad"] == Decimal("50.0000")
     assert components["validez"] == Decimal("50.0000")
     expected = (
-        Decimal("0.25") * 75
+        Decimal("0.25") * 50
         + Decimal("0.20") * 100
         + Decimal("0.20") * 100
         + Decimal("0.15") * 50
@@ -316,7 +437,7 @@ def test_run_writes_one_row_per_rule_and_a_scorecard() -> None:
     conn = FakeConn()
     day = date(2026, 12, 21)
     report = quality.run_quality(
-        conn, "run-1", measured_on=day, evaluator=make_evaluator(failing={"DQ-007"})
+        conn, "run-1", measured_on=day, evaluator=make_evaluator(failing={"DQ-002", "DQ-007"})
     )
     (results,) = conn.writes("dq_results")
     assert len(results) == 18
@@ -327,8 +448,14 @@ def test_run_writes_one_row_per_rule_and_a_scorecard() -> None:
     scorecard = next(row for row in rows if row["rule_id"] == "scorecard")
     assert scorecard["component"] is None
     assert scorecard["dataset_name"] == "core+marts"
-    assert scorecard["value"] == report.score == Decimal("93.7500")
-    assert scorecard["rows_evaluated"] == report.rows_evaluated > 0
+    # conformidad = 50 (DQ-002 falla; DQ-007 falla pero no puntúa) → 100 - 0.25 * 50.
+    assert scorecard["value"] == report.score == Decimal("87.5000")
+    # Solo suman las reglas que puntúan: 13 evaluadas × 10 (sin DQ-007/008/012 ni DQ-006c).
+    assert scorecard["rows_evaluated"] == report.rows_evaluated == 10 * 13
+    dq_007 = next(row for row in rows if row["rule_id"] == "DQ-007")
+    assert dq_007["component"] is None and dq_007["dataset_name"] == "raw.shipments"
+    (alerts,) = conn.writes("dq_alerts")
+    assert sorted(row[2] for row in alerts) == ["DQ-002", "DQ-007"]
     assert scorecard["measured_on"] == day
     assert scorecard["artifact"] == "dag_governance_quality"
     assert report.blocking_rule_ids == ()
@@ -373,6 +500,22 @@ def test_only_a_blocking_rule_fails_the_run() -> None:
             quality.run_quality(FakeConn(), "run-5", evaluator=make_evaluator(failing={blocking}))
         assert error.value.rule_ids == (blocking,)
         assert error.value.run_id == "run-5"
+
+
+def test_dq_008_leaves_result_and_alert_and_blocks_without_scoring() -> None:
+    conn = FakeConn()
+    with pytest.raises(quality.DqBlockingError) as error:
+        quality.run_quality(conn, "run-9", evaluator=make_evaluator(failing={"DQ-008"}))
+    assert error.value.rule_ids == ("DQ-008",)
+    (results,) = conn.writes("dq_results")
+    rows = [dict(zip(quality.DQ_RESULTS.columns, row, strict=True)) for row in results]
+    dq_008 = next(row for row in rows if row["rule_id"] == "DQ-008")
+    assert dq_008["component"] is None and dq_008["dataset_name"] == "raw.api_items"
+    scorecard = next(row for row in rows if row["rule_id"] == "scorecard")
+    assert scorecard["value"] == Decimal("100.0000")
+    assert scorecard["rows_evaluated"] == 10 * 13
+    (alerts,) = conn.writes("dq_alerts")
+    assert [row[2] for row in alerts] == ["DQ-008"]
 
 
 def test_alerts_are_committed_before_the_blocking_failure() -> None:

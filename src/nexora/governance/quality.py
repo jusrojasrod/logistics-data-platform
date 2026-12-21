@@ -3,9 +3,21 @@
 The 17 rules of ``docs/06_quality_rules.md`` §3 are registered from the dbt seed
 ``meta.dq_rules`` (:func:`fetch_rules`, :func:`register_rules`): thresholds,
 severity, action, ``blocks_pipeline`` and score component live there and are
-never redefined here. Each rule has one read-only query over ``core``,
-``marts``, ``raw`` or ``meta`` (:data:`RULE_CHECKS`) that returns the observed
-value and the number of evaluated units.
+never redefined here. Each rule has one read-only query (:data:`RULE_CHECKS`)
+that returns the observed value and the number of evaluated units.
+
+Scope (``CONSTITUTION.md`` §5.6, ``docs/06_quality_rules.md`` §5.1): every rule
+that scores reads only ``core`` or ``marts`` (:func:`register_rules` rejects a
+scoring rule whose check reads ``raw`` or ``meta``). DQ-007 (``raw.shipments``)
+and DQ-008 (``raw.api_items``) are evaluated and leave their result row and
+alert, but have no score component, like DQ-012.
+
+Freshness: the ``core`` tables with ``ingested_at`` are read on every run from
+``information_schema.columns`` and split by the ``core_api__`` prefix. DQ-006b
+checks the ``core.core_api__*`` tables against the API SLO (120 min) and
+DQ-006a the rest against the batch SLO (1560 min); each observes the
+percentage of its tables with ``now() - max(ingested_at)`` within the SLO, with
+``rows_evaluated`` = number of tables.
 
 Scoring (``docs/06_quality_rules.md`` §5):
 
@@ -14,8 +26,9 @@ Scoring (``docs/06_quality_rules.md`` §5):
   A met rule scores 100 and a failed one 0.
 * A rule with ``rows_evaluated = 0`` (today DQ-006c, streaming, without source)
   is recorded with ``value`` null and stays out of the averages.
-* Each component is the mean of its evaluated rules; DQ-012 has no component
-  and does not score.
+* Each component is the mean of its evaluated rules; DQ-007, DQ-008 and
+  DQ-012 have no component and do not score, and their evaluated rows stay out
+  of the scorecard ``rows_evaluated``.
 * The DQ Score weights the six components with :data:`SCORE_WEIGHTS`
   (0.25/0.20/0.20/0.15/0.10/0.10). Without an evaluated rule in each of the six
   components the score is not computed (``value`` null).
@@ -88,34 +101,20 @@ UNIT_COUNT: str = "count"
 # Allowed currency set of DQ-010, as validated in staging (COP).
 ALLOWED_CURRENCIES: tuple[str, ...] = ("COP",)
 
-# Raw batch tables of DQ-006a: every raw table except the API landing table.
-RAW_API_TABLE: str = "api_items"
-RAW_BATCH_TABLES: tuple[str, ...] = (
-    "carrier_incidents",
-    "carrier_settlements",
-    "carrier_tenders",
-    "carriers",
-    "contacts",
-    "contracts",
-    "customers",
-    "drivers",
-    "fuel_transactions",
-    "invoice_lines",
-    "invoices",
-    "leads",
-    "payments",
-    "routes",
-    "service_types",
-    "shipment_costs",
-    "shipment_events",
-    "shipment_legs",
-    "shipment_stops",
-    "shipments",
-    "tariffs",
-    "trip_legs",
-    "trips",
-    "vehicles",
+# Freshness of DQ-006a and DQ-006b over the core tables with ingested_at.
+CORE_SCHEMA: str = "core"
+INGESTED_AT_COLUMN: str = "ingested_at"
+CORE_API_PREFIX: str = "core_api__"
+BATCH_FRESHNESS_SLO_MINUTES: int = FRESHNESS_SLO_MINUTES  # docs/06 §2, T2 < 26 h
+API_FRESHNESS_SLO_MINUTES: int = 120  # docs/06 §3, API < 2 h
+FRESHNESS_TABLES_QUERY: str = (
+    "select table_name from information_schema.columns "
+    f"where table_schema = '{CORE_SCHEMA}' and column_name = '{INGESTED_AT_COLUMN}' "
+    "order by table_name"
 )
+
+# Layers that a scoring rule must not read (CONSTITUTION.md §5.6).
+UNSCORED_LAYERS: tuple[str, ...] = ("raw", "meta")
 
 # Published tables of DQ-010: the core tables built from the staging models
 # that validate currency_code (stg_*__*_validated). marts.mart_commercial is
@@ -267,8 +266,9 @@ def register_rules(rows: Iterable[Mapping[str, Any]]) -> dict[str, DqRule]:
     """Register the rules of ``meta.dq_rules``: exactly the 17 of :data:`RULE_IDS`.
 
     Fails on a duplicated, missing or unknown rule, on an unknown score
-    component or threshold unit, and on a rule without threshold, severity or
-    action (``docs/06_quality_rules.md`` §6).
+    component or threshold unit, on a scoring rule whose check reads ``raw`` or
+    ``meta`` and on a rule without threshold, severity or action
+    (``docs/06_quality_rules.md`` §6).
     """
     rules: dict[str, DqRule] = {}
     for row in rows:
@@ -277,6 +277,15 @@ def register_rules(rows: Iterable[Mapping[str, Any]]) -> dict[str, DqRule]:
             raise ValueError(f"regla repetida en meta.dq_rules: {rule.rule_id}")
         if rule.score_component is not None and rule.score_component not in SCORE_WEIGHTS:
             raise ValueError(f"{rule.rule_id}: componente desconocido {rule.score_component!r}")
+        if (
+            rule.score_component is not None
+            and rule.rule_id in RULE_CHECKS
+            and check_reads_layers(RULE_CHECKS[rule.rule_id], UNSCORED_LAYERS)
+        ):
+            raise ValueError(
+                f"{rule.rule_id}: una regla que puntúa no puede leer raw ni meta "
+                f"({RULE_CHECKS[rule.rule_id].dataset_name})"
+            )
         if rule.threshold_unit not in (UNIT_PERCENT, UNIT_COUNT):
             raise ValueError(
                 f"{rule.rule_id}: unidad de umbral desconocida {rule.threshold_unit!r}"
@@ -307,14 +316,41 @@ def fetch_rules(conn: Any, schema: str = META_SCHEMA) -> dict[str, DqRule]:
 
 
 @dataclass(frozen=True)
+class FreshnessScope:
+    """Which ``core`` tables with ``ingested_at`` a freshness rule checks, and its SLO."""
+
+    api: bool
+    slo_minutes: int
+
+    def selects(self, table_name: str) -> bool:
+        return table_name.startswith(CORE_API_PREFIX) is self.api
+
+
+@dataclass(frozen=True)
 class RuleCheck:
     """Dataset and read-only query of a rule; ``query`` is ``None`` without source.
 
-    The query returns one row ``(value, rows_evaluated)``.
+    The query returns one row ``(value, rows_evaluated)``. With ``freshness``
+    the query lists the ``core`` tables with ``ingested_at`` and the observation
+    comes from :func:`freshness_query` over the tables of its scope.
     """
 
     dataset_name: str
     query: sql.Composable | None
+    freshness: FreshnessScope | None = None
+
+
+def check_reads_layers(check: RuleCheck, layers: Iterable[str]) -> bool:
+    """Whether the dataset or the query of ``check`` reads any of ``layers``."""
+    texts = [check.dataset_name.lower()]
+    if check.query is not None:
+        texts.append(check.query.as_string(None).lower())
+    return any(
+        text == layer or marker in text
+        for text in texts
+        for layer in layers
+        for marker in (f"{layer}.", f'"{layer}".')
+    )
 
 
 def _percent(condition: str) -> str:
@@ -329,18 +365,25 @@ def _unique_key_query(table: str, key: str) -> sql.SQL:
     )
 
 
-def _raw_batch_freshness_query() -> sql.Composed:
+def split_freshness_tables(table_names: Iterable[str], scope: FreshnessScope) -> tuple[str, ...]:
+    """Tables of ``scope``: the ``core_api__*`` ones for the API, the rest for batch."""
+    return tuple(sorted(name for name in table_names if scope.selects(name)))
+
+
+def freshness_query(table_names: Sequence[str], slo_minutes: int) -> sql.Composed:
+    """Percentage of ``core`` tables whose last ``ingested_at`` is within the SLO."""
     latest = sql.SQL(" union all ").join(
-        sql.SQL("select max(ingested_at) as last_ingested_at from {table}").format(
-            table=sql.Identifier("raw", table)
+        sql.SQL("select max({column}) as last_ingested_at from {table}").format(
+            column=sql.Identifier(INGESTED_AT_COLUMN),
+            table=sql.Identifier(CORE_SCHEMA, table),
         )
-        for table in RAW_BATCH_TABLES
+        for table in table_names
     )
     return sql.SQL("select {percent}, count(*) from ({latest}) as tables_latest").format(
         percent=sql.SQL(
             _percent(
                 "last_ingested_at is not null and now() - last_ingested_at "
-                f"< interval '{FRESHNESS_SLO_MINUTES} minutes'"
+                f"< interval '{int(slo_minutes)} minutes'"
             )
         ),
         latest=latest,
@@ -383,21 +426,7 @@ _DQ_005 = sql.SQL(
     )
     + ", count(*) from core.fact_shipments as shipments"
 )
-_DQ_006B = sql.SQL(
-    "select "
-    + _percent(
-        "last_finished_at is not null and now() - last_finished_at "
-        "< freshness_slo_minutes * interval '1 minute'"
-    )
-    + ", count(*) from ("
-    "select datasets.freshness_slo_minutes, "
-    "(select max(runs.finished_at) from meta.api_runs as runs "
-    "where runs.dataset_name = datasets.dataset_name and runs.status = 'ok') "
-    "as last_finished_at "
-    "from meta.datasets as datasets "
-    "where datasets.tier = 'api' and datasets.freshness_slo_minutes is not null"
-    ") as api_datasets"
-)
+_FRESHNESS_TABLES = sql.SQL(FRESHNESS_TABLES_QUERY)
 _DQ_007 = sql.SQL(
     "with daily as ("
     "select pickup_date as day, count(*)::numeric as volume from raw.shipments "
@@ -460,8 +489,16 @@ RULE_CHECKS: dict[str, RuleCheck] = {
     "DQ-003": RuleCheck("core.fact_shipments", _DQ_003),
     "DQ-004": RuleCheck("core.fact_shipments", _DQ_004),
     "DQ-005": RuleCheck("core.fact_shipments", _DQ_005),
-    "DQ-006a": RuleCheck("raw", _raw_batch_freshness_query()),
-    "DQ-006b": RuleCheck("meta.api_runs", _DQ_006B),
+    "DQ-006a": RuleCheck(
+        "core",
+        _FRESHNESS_TABLES,
+        FreshnessScope(api=False, slo_minutes=BATCH_FRESHNESS_SLO_MINUTES),
+    ),
+    "DQ-006b": RuleCheck(
+        f"core.{CORE_API_PREFIX}*",
+        _FRESHNESS_TABLES,
+        FreshnessScope(api=True, slo_minutes=API_FRESHNESS_SLO_MINUTES),
+    ),
     "DQ-006c": RuleCheck("streaming", None),
     "DQ-007": RuleCheck("raw.shipments", _DQ_007),
     "DQ-008": RuleCheck("raw.api_items", _DQ_008),
@@ -486,13 +523,23 @@ def evaluate_rule(conn: Any, rule: DqRule) -> Observation:
     """Run the query of ``rule`` and return its observation.
 
     A rule without source (DQ-006c) is not queried: ``value`` null and
-    ``rows_evaluated = 0``.
+    ``rows_evaluated = 0``. A freshness rule first lists the ``core`` tables with
+    ``ingested_at`` and then checks those of its scope; without tables it is not
+    evaluated either.
     """
     check = RULE_CHECKS[rule.rule_id]
     if check.query is None:
         return Observation(rule.rule_id, check.dataset_name, None, 0)
+    query: sql.Composable = check.query
     with conn.cursor() as cur:
-        cur.execute(check.query)
+        if check.freshness is not None:
+            cur.execute(check.query)
+            names = [str(row[0]) for row in cur.fetchall()]
+            tables = split_freshness_tables(names, check.freshness)
+            if not tables:
+                return Observation(rule.rule_id, check.dataset_name, None, 0)
+            query = freshness_query(tables, check.freshness.slo_minutes)
+        cur.execute(query)
         row = cur.fetchone()
     value, rows = row if row is not None else (None, 0)
     rows_evaluated = int(rows or 0)
