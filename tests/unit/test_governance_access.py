@@ -325,7 +325,7 @@ def test_empty_sources_are_reported() -> None:
     assert any(p.startswith("has_table_privilege: sin SELECT") for p in problems)
 
 
-# --- Conexión etl_writer y lectura de pg_catalog (D22) ------------------------
+# --- Conexión etl_writer y lectura de pg_catalog ------------------------------
 
 
 class FakeCursor:

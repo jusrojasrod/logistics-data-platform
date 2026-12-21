@@ -16,7 +16,7 @@ For each partition the archive writes, under
 The row count is checked before and after the export: rows counted in the
 source, rows written and rows read back from the Parquet metadata must match,
 inside one ``repeatable read`` transaction. The archive only reads ``raw``: it
-never removes or changes rows (no purge, D4). :func:`verify_partition` checks
+never removes or changes rows (``raw`` is append-only). :func:`verify_partition` checks
 the SHA-256 and the counts of an archived partition and is the first step of
 ``scripts/restore_from_archive.py``.
 """
@@ -46,7 +46,7 @@ MANIFEST_NAME: str = "manifest.json"
 PARQUET_SUFFIX: str = ".parquet"
 MANIFEST_VERSION: int = 1
 
-# Schemas that a restore can never write to (D8).
+# Schemas that a restore can never write to, so it never overwrites live data.
 PROTECTED_SCHEMAS: frozenset[str] = frozenset(
     {"raw", "stg", "core", "marts", "meta", "quarantine", "tms"}
 )

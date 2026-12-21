@@ -150,8 +150,10 @@ Cada una observa el porcentaje de sus tablas dentro del SLO y registra como fila
 | Métrica | Valor | Umbral | Fecha | Filas evaluadas | Artefacto |
 |---|---|---|---|---|---|
 | Tasa de rechazo | por medir | — | — | — | — |
-| DQ-007 | 67.2364672364672365 % (incumple; alerta en `meta.dq_alerts`) | 100 % | 2026-12-21 | 702 (`raw.shipments`) | `dag_governance_quality` (`meta.dq_results`, ejecución `manual__2026-12-21T20:17:08.371046+00:00`) |
+| DQ-007 | 67.2364672364672365 % (incumple; alerta en `meta.dq_alerts`) | 100 % | 2026-12-21 | 702 días (`raw.shipments`) | `dag_governance_quality` (`meta.dq_results`, ejecución `manual__2026-12-21T20:17:08.371046+00:00`) |
 | DQ-008 | 100.0000000000000000 % (cumple) | 100 % | 2026-12-21 | 568722 (`raw.api_items`) | `dag_governance_quality` (`meta.dq_results`, ejecución `manual__2026-12-21T20:17:08.371046+00:00`) |
+
+En DQ-007, «Filas evaluadas» cuenta días de `raw.shipments` con 7 días previos, no filas.
 
 ### 5.4 Resultados
 
