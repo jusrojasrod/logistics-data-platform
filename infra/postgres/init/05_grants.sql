@@ -1,0 +1,28 @@
+-- Permisos de lectura de etl_writer sobre las capas publicadas (core y marts)
+-- y sobre las tablas de gobierno de meta. Idempotente: se ejecuta al
+-- inicializar un volumen nuevo y con `make db-grants` sobre la base existente.
+
+GRANT USAGE ON SCHEMA core, marts, meta TO etl_writer;
+
+GRANT SELECT ON ALL TABLES IN SCHEMA core, marts TO etl_writer;
+
+-- meta.kpi_targets ya existe; meta.dq_rules y meta.access_matrix se crean
+-- después (semillas de dbt), de ahí la comprobación con to_regclass.
+DO $$
+DECLARE
+    target text;
+BEGIN
+    FOREACH target IN ARRAY ARRAY['meta.kpi_targets', 'meta.dq_rules', 'meta.access_matrix']
+    LOOP
+        IF to_regclass(target) IS NOT NULL THEN
+            EXECUTE format('GRANT SELECT ON %s TO etl_writer', target);
+        END IF;
+    END LOOP;
+END
+$$;
+
+-- Privilegios por defecto del dueño de las tablas (nexora, dbt) para que las
+-- tablas futuras de core, marts y meta sean legibles por etl_writer.
+ALTER DEFAULT PRIVILEGES FOR ROLE nexora IN SCHEMA core  GRANT SELECT ON TABLES TO etl_writer;
+ALTER DEFAULT PRIVILEGES FOR ROLE nexora IN SCHEMA marts GRANT SELECT ON TABLES TO etl_writer;
+ALTER DEFAULT PRIVILEGES FOR ROLE nexora IN SCHEMA meta  GRANT SELECT ON TABLES TO etl_writer;

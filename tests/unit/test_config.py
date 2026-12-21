@@ -22,6 +22,9 @@ ENV_VARS = (
     "NEXORA_WEATHER_URL",
     "NEXORA_GEOCODING_URL",
     "NEXORA_EXCHANGE_RATE_URL",
+    "NEXORA_ARCHIVE_DIR",
+    "NEXORA_DOCS_DIR",
+    "NEXORA_DBT_MANIFEST",
 )
 
 
@@ -134,3 +137,20 @@ def test_mongo_app_password_is_secret(clean_env: pytest.MonkeyPatch) -> None:
     assert s.mongo_app_password is not None
     assert s.mongo_app_password.get_secret_value() == "clave-de-prueba"
     assert "clave-de-prueba" not in repr(s)
+
+
+def test_governance_paths_default(clean_env: pytest.MonkeyPatch) -> None:
+    s = build_settings()
+    assert s.archive_dir == "data/archive"
+    assert s.docs_dir == "docs"
+    assert s.dbt_manifest == "dbt/target/manifest.json"
+
+
+def test_governance_paths_from_env(clean_env: pytest.MonkeyPatch) -> None:
+    clean_env.setenv("NEXORA_ARCHIVE_DIR", "/opt/airflow/archive")
+    clean_env.setenv("NEXORA_DOCS_DIR", "/opt/airflow/docs")
+    clean_env.setenv("NEXORA_DBT_MANIFEST", "/opt/airflow/dbt/target/manifest.json")
+    s = build_settings()
+    assert s.archive_dir == "/opt/airflow/archive"
+    assert s.docs_dir == "/opt/airflow/docs"
+    assert s.dbt_manifest == "/opt/airflow/dbt/target/manifest.json"
