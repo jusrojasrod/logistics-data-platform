@@ -14,8 +14,9 @@ Sources, without invented values:
   columns of ``raw.contacts`` have no dbt source; their description is the
   content declared in ``docs/05_governance_policy.md`` §4.
 * Grain: the explicit map :data:`GRAINS`, taken from
-  ``docs/03_data_dictionary.md`` and ``CONSTITUTION.md`` §3.2. A published
-  table without a declared grain stops the build.
+  ``docs/03_data_dictionary.md`` (``core``: §9, §12.7 and §13 to §15;
+  ``marts``: §10). A published table without a declared grain stops the
+  build.
 * Domain, owner and steward: the domain of each table in
   ``docs/03_data_dictionary.md`` and the owner roles of
   ``docs/02_kpi_catalog.md``.
@@ -108,7 +109,8 @@ RETENTION_BY_LAYER: dict[str, str] = {
 # Tier T2 of docs/06 §2: < 26 h.
 FRESHNESS_SLO_MINUTES: int = 26 * 60
 
-# Declared grain of the 24 published tables (docs/03 and CONSTITUTION.md §3.2).
+# Declared grain of the 24 published tables (docs/03_data_dictionary.md:
+# core in §9, §12.7 and §13 to §15; marts in §10).
 GRAINS: dict[tuple[str, str], str] = {
     ("core", "bridge_shipment_trip"): (
         "Un envío en un tramo de un viaje (shipment_id, trip_id, leg_sequence)"

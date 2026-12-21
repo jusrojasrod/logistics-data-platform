@@ -6,7 +6,7 @@ severity, action, ``blocks_pipeline`` and score component live there and are
 never redefined here. Each rule has one read-only query (:data:`RULE_CHECKS`)
 that returns the observed value and the number of evaluated units.
 
-Scope (``CONSTITUTION.md`` §5.6, ``docs/06_quality_rules.md`` §5.1): every rule
+Scope (``docs/06_quality_rules.md`` §5.1): every rule
 that scores reads only ``core`` or ``marts`` (:func:`register_rules` rejects a
 scoring rule whose check reads ``raw`` or ``meta``). DQ-007 (``raw.shipments``)
 and DQ-008 (``raw.api_items``) are evaluated and leave their result row and
@@ -113,7 +113,7 @@ FRESHNESS_TABLES_QUERY: str = (
     "order by table_name"
 )
 
-# Layers that a scoring rule must not read (CONSTITUTION.md §5.6).
+# Layers that a scoring rule must not read (docs/06_quality_rules.md §5.1).
 UNSCORED_LAYERS: tuple[str, ...] = ("raw", "meta")
 
 # Published tables of DQ-010: the core tables built from the staging models
