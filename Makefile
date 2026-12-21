@@ -59,7 +59,7 @@ archive-dir: ## Crea data/archive con dueño 50000:0 y modo 775 (Airflow escribe
 	mkdir -p data/archive
 	docker run --rm --user 0:0 -v "$(CURDIR)/data/archive:/archive" postgres:16.4-alpine sh -c 'chown 50000:0 /archive && chmod 775 /archive'
 
-db-grants: ## Otorga a etl_writer SELECT sobre core, marts y las tablas de meta (idempotente)
+db-grants: ## Otorga a etl_writer SELECT sobre core, marts y las tablas de meta y crea el esquema archive_restore (idempotente)
 	docker exec -i nexora-postgres psql -U nexora -d nexora -v ON_ERROR_STOP=1 < infra/postgres/init/05_grants.sql
 
 data: ## Genera datos sintéticos en data/<SCALE>: make data SCALE=demo|local|benchmark

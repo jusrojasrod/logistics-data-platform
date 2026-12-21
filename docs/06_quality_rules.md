@@ -147,19 +147,32 @@ Cada una observa el porcentaje de sus tablas dentro del SLO y registra como fila
 - La tasa de rechazo no forma parte de la fórmula del DQ Score ni lo corrige.
 - **DQ-007** (volumen diario de `raw.shipments`) y **DQ-008** (campos esperados en `raw.api_items`) miden la ingesta, no lo publicado. Se reportan aquí, junto a la tasa de rechazo, y quedan fuera del DQ Score: cada ejecución deja su fila en `meta.dq_results` con `component` nulo y, si incumplen, su alerta en `meta.dq_alerts`, pero no entran en la media de ningún componente ni en las filas evaluadas del scorecard. DQ-008 conserva su acción «Bloqueo + alerta».
 
-| Métrica | Valor | Fecha | Artefacto |
-|---|---|---|---|
-| Tasa de rechazo | por medir | — | — |
-| DQ-007 | por medir | — | `dag_governance_quality` (`meta.dq_results`) |
-| DQ-008 | por medir | — | `dag_governance_quality` (`meta.dq_results`) |
+| Métrica | Valor | Umbral | Fecha | Filas evaluadas | Artefacto |
+|---|---|---|---|---|---|
+| Tasa de rechazo | por medir | — | — | — | — |
+| DQ-007 | 67.2364672364672365 % (incumple; alerta en `meta.dq_alerts`) | 100 % | 2026-12-21 | 702 (`raw.shipments`) | `dag_governance_quality` (`meta.dq_results`, ejecución `manual__2026-12-21T20:17:08.371046+00:00`) |
+| DQ-008 | 100.0000000000000000 % (cumple) | 100 % | 2026-12-21 | 568722 (`raw.api_items`) | `dag_governance_quality` (`meta.dq_results`, ejecución `manual__2026-12-21T20:17:08.371046+00:00`) |
 
 ### 5.4 Resultados
 
-| Métrica | Valor | Fecha | Artefacto |
-|---|---|---|---|
-| DQ Score | por medir | — | `dag_governance_quality` (`meta.dq_results`, fila `scorecard`) |
+| Métrica | Valor | Fecha | Filas evaluadas | Artefacto |
+|---|---|---|---|---|
+| DQ Score | 70.0000 | 2026-12-21 | 815916 | `dag_governance_quality` (`meta.dq_results`, fila `scorecard`, ejecución `manual__2026-12-21T20:17:08.371046+00:00`) |
 
-El DAG `dag_governance_quality` calcula el DQ Score y lo persiste en `meta.dq_results` como fila `rule_id = 'scorecard'`, con `dataset_name = 'core+marts'`, el valor en escala 0–100, la fecha de medición (`measured_on`) y las filas evaluadas de las reglas que puntúan. Los seis componentes no se guardan como filas propias: aparecen en la columna `component` de las filas de regla y en el log de la ejecución. El valor se publica aquí con punto decimal y cuatro decimales, copiado de esa fila; mientras no se copie una fila con valor, fecha y artefacto, el DQ Score se mantiene **por medir**.
+Componentes de esa ejecución, copiados del log de la tarea `evaluate_quality` (cada regla aporta 100 si cumple su umbral y 0 si no; el componente es la media de sus reglas):
+
+| Componente | Peso | Valor | Reglas que incumplen |
+|---|---|---|---|
+| `conformidad` | 0,25 | 100.0000 | — |
+| `completitud` | 0,20 | 50.0000 | DQ-014 (98.0189897251062456 % sobre 100 %) |
+| `unicidad` | 0,20 | 100.0000 | — |
+| `validez` | 0,15 | 100.0000 | — |
+| `integridad_referencial` | 0,10 | 0.0000 | DQ-004 (99.6653225806451613 %) y DQ-005 (99.6633064516129032 %), ambas sobre 100 % |
+| `frescura` | 0,10 | 0.0000 | DQ-006a (0 de 9 tablas batch dentro de 1560 min) y DQ-006b (0 de 3 tablas `core_api__*` dentro de 120 min) |
+
+La frescura en 0.0000 es un dato real de la fecha de medición: la última ingesta cargada en `core` era del 2026-12-13 (unos 12650 min antes para las tablas batch y 12626 min para las de API). DQ-006c no tiene tablas evaluadas (0 filas) y no aporta al componente. Consulta de origen del valor publicado: `select to_char(value, 'FM990.0000'), rows_evaluated, measured_on, artifact from meta.dq_results where rule_id = 'scorecard' and measured_on = date '2026-12-21' order by created_at desc limit 1`.
+
+El DAG `dag_governance_quality` calcula el DQ Score y lo persiste en `meta.dq_results` como fila `rule_id = 'scorecard'`, con `dataset_name = 'core+marts'`, el valor en escala 0–100, la fecha de medición (`measured_on`) y las filas evaluadas de las reglas que puntúan. Los seis componentes no se guardan como filas propias: aparecen en la columna `component` de las filas de regla y en el log de la ejecución. El valor se publica aquí con punto decimal y cuatro decimales, copiado de esa fila; si no hay una fila copiada con valor, fecha y artefacto, el DQ Score se rotula **por medir**.
 
 ## 6. Umbrales y alertas
 

@@ -26,3 +26,9 @@ $$;
 ALTER DEFAULT PRIVILEGES FOR ROLE nexora IN SCHEMA core  GRANT SELECT ON TABLES TO etl_writer;
 ALTER DEFAULT PRIVILEGES FOR ROLE nexora IN SCHEMA marts GRANT SELECT ON TABLES TO etl_writer;
 ALTER DEFAULT PRIVILEGES FOR ROLE nexora IN SCHEMA meta  GRANT SELECT ON TABLES TO etl_writer;
+
+-- Esquema de prueba para restaurar particiones del archivo de raw. Su dueño es
+-- etl_writer, que puede crear tablas solo aquí: no recibe CREATE en la base ni
+-- en el resto de esquemas. ALTER corrige el dueño si el esquema ya existía.
+CREATE SCHEMA IF NOT EXISTS archive_restore AUTHORIZATION etl_writer;
+ALTER SCHEMA archive_restore OWNER TO etl_writer;
