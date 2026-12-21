@@ -5,7 +5,11 @@
 -- versión; valid_to es exclusivo con centinela 9999-12-31 y version vale 1.
 -- is_current describe la versión, nunca atribuye historia: los hechos resuelven
 -- la vigencia por fecha de negocio con fallback a la versión más antigua. La
--- PII del catálogo no se enmascara en core.
+-- PII se enmascara aquí, en la única capa publicada que la recibe, con formato
+-- determinista: driver_name = primera letra + '***'; driver_document y
+-- driver_phone = '***' + últimos 4 caracteres; driver_email = '***@' + dominio;
+-- un valor nulo o 'UNKNOWN' (miembro inferido) queda como '***'. Los cuatro
+-- campos contienen '***' siempre y DQ-012 lo comprueba.
 --
 -- Solo se lee staging: el catálogo y las claves observadas en viajes y
 -- combustible, sin leer los hechos publicados, para no cerrar un ciclo.
@@ -122,27 +126,76 @@ entities as (
 
     select * from inferred
 
+),
+
+-- Máscara determinista de la PII (ver cabecera): se calcula en su propio CTE
+-- para que la proyección final conserve el orden de columnas del modelo.
+masked as (
+
+    select
+        entities.driver_id,
+        entities.carrier_id,
+        entities.license_type,
+        entities.hire_date,
+        entities.base_city,
+        entities.valid_from,
+        entities.is_inferred,
+        entities.run_id,
+        entities.source_system,
+        entities.source_file,
+        entities.source_file_hash,
+        entities.ingested_at,
+        case
+            when
+                entities.driver_name is null
+                or entities.driver_name = 'UNKNOWN'
+                then '***'
+            else left(entities.driver_name, 1) || '***'
+        end as driver_name,
+        case
+            when
+                entities.driver_document is null
+                or entities.driver_document = 'UNKNOWN'
+                then '***'
+            else '***' || right(entities.driver_document, 4)
+        end as driver_document,
+        case
+            when
+                entities.driver_phone is null
+                or entities.driver_phone = 'UNKNOWN'
+                then '***'
+            else '***' || right(entities.driver_phone, 4)
+        end as driver_phone,
+        case
+            when
+                entities.driver_email is null
+                or entities.driver_email = 'UNKNOWN'
+                then '***'
+            else '***@' || split_part(entities.driver_email, '@', 2)
+        end as driver_email
+    from entities
+
 )
 
 select
-    entities.driver_id,
-    entities.carrier_id,
-    entities.driver_name,
-    entities.driver_document,
-    entities.driver_phone,
-    entities.driver_email,
-    entities.license_type,
-    entities.hire_date,
-    entities.base_city,
-    entities.valid_from,
+    masked.driver_id,
+    masked.carrier_id,
+    masked.driver_name,
+    masked.driver_document,
+    masked.driver_phone,
+    masked.driver_email,
+    masked.license_type,
+    masked.hire_date,
+    masked.base_city,
+    masked.valid_from,
     true as is_current,
     1 as "version",
-    entities.is_inferred,
-    entities.run_id,
-    entities.source_system,
-    entities.source_file,
-    entities.source_file_hash,
-    entities.ingested_at,
+    masked.is_inferred,
+    masked.run_id,
+    masked.source_system,
+    masked.source_file,
+    masked.source_file_hash,
+    masked.ingested_at,
     timestamp '9999-12-31 00:00:00' as valid_to,
-    md5(entities.driver_id || '|' || entities.valid_from::text) as driver_key
-from entities
+    md5(masked.driver_id || '|' || masked.valid_from::text) as driver_key
+from masked
