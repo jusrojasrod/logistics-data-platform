@@ -45,7 +45,7 @@ Campos PII del conductor que existen hoy, en `tms.drivers` y `raw.drivers`:
 | `driver_phone` | Teléfono |
 | `driver_email` | Correo electrónico |
 
-Hoy los leen solo `tms_writer`, que crea y escribe las tablas de `tms`, y `etl_writer`, que lee `tms` y es dueño de las tablas de `raw`. `bi_reader` y `dq_runner` no tienen permiso de lectura sobre `tms` ni sobre `raw`. Las tablas de conductores todavía no tienen capas de consumo: el enmascaramiento de estos campos llega con ellas, como el del resto de PII.
+Sin máscara, solo los leen `tms_writer`, que crea y escribe las tablas de `tms`, y `etl_writer`, que lee `tms` y es dueño de las tablas de `raw`. `bi_reader` y `dq_runner` no tienen permiso de lectura sobre `tms` ni sobre `raw`. La única capa publicada que recibe estos campos es `core.dim_driver`, y los recibe ya enmascarados (§4.1); `bi_reader` tampoco tiene `SELECT` sobre esa tabla, porque en `core` solo lee `core.fact_shipments` (§6).
 
 Campos PII del contacto del cliente que existen hoy, en `raw.contacts`, cargada desde los archivos del CRM `contacts.csv` y `late/contacts_late.csv`:
 
@@ -56,16 +56,31 @@ Campos PII del contacto del cliente que existen hoy, en `raw.contacts`, cargada 
 | `customer_phone` | Teléfono |
 | `customer_email` | Correo electrónico |
 
-`contact_document` se clasifica como PII igual que el documento del conductor. La tabla no tiene dirección del contacto: solo la ciudad del cliente, que no es PII. Hoy la lee solo `etl_writer`, que la crea en la primera carga y es su dueño; `tms_writer` no tiene acceso a `raw`, y `bi_reader` y `dq_runner` no tienen permiso de lectura sobre `raw`. `raw.contacts` todavía no tiene capas de consumo: el enmascaramiento de estos campos llega con ellas, como el de los campos del conductor. Los archivos de origen están en `data/`, fuera del control de versiones.
+`contact_document` se clasifica como PII igual que el documento del conductor. La tabla no tiene dirección del contacto: solo la ciudad del cliente, que no es PII. Hoy la lee solo `etl_writer`, que la crea en la primera carga y es su dueño; `tms_writer` no tiene acceso a `raw`, y `bi_reader` y `dq_runner` no tienen permiso de lectura sobre `raw`. `raw.contacts` todavía no tiene capas de consumo: la máscara de estos campos llega con ellas, con el mismo formato que la de los campos del conductor. Los archivos de origen están en `data/`, fuera del control de versiones.
 
 Tratamiento:
 
-- Enmascaramiento en las capas de consumo (`***`, hash o últimos cuatro caracteres).
+- Enmascaramiento en las capas de consumo con la máscara de §4.1.
 - Acceso solo para roles autorizados.
 - Registro de auditoría de consultas.
 - Retención limitada y borrado seguro.
 
 Todos los valores son ficticios y se generan con una semilla fija.
+
+### 4.1 Formato de máscara
+
+La máscara es determinista y se aplica en el modelo dbt de la capa publicada (`dbt/models/core/dimensions/dim_driver.sql`), sin cambiar el tipo ni la clave de la columna:
+
+| Campo | Máscara | Forma del valor publicado |
+|---|---|---|
+| Nombre (`driver_name`) | Primera letra + `***` | `A***` |
+| Documento (`driver_document`) | `***` + últimos 4 caracteres | `***0001` |
+| Teléfono (`driver_phone`) | `***` + últimos 4 caracteres | `***0001` |
+| Correo (`driver_email`) | `***@` + dominio | `***@example.com` |
+
+Un valor nulo o `'UNKNOWN'` (miembro inferido) se publica como `***`, de modo que los cuatro campos contienen `***` siempre. La regla DQ-012 lo comprueba con el test dbt `assert_dq_012_pii_masked`, que además falla si alguna columna de `marts` tiene nombre de PII; su acción es «Bloqueo + alerta» ([`06_quality_rules.md`](06_quality_rules.md) §3).
+
+El catálogo técnico registra los ocho campos PII (los cuatro de `core.dim_driver` y los cuatro de `raw.contacts`) en `meta.catalog_columns` con `is_pii = true` y clasificación `Restringido`.
 
 ## 5. Retención
 
@@ -79,9 +94,11 @@ Todos los valores son ficticios y se generan con una semilla fija.
 | Respaldos | 30 días | — | 30 días |
 | PII | 24 meses máximo | — | 24 meses |
 
-La restauración desde archivo está descrita en el runbook y se prueba al menos una vez.
+El paso de `raw` a Parquet lo hace el DAG mensual `dag_archive_raw`, que exporta las particiones (mes UTC de `ingested_at`) fuera de la ventana caliente de 6 meses sin borrar filas. La restauración desde archivo está descrita en [`07_runbook.md`](07_runbook.md) §5 y se prueba al menos una vez.
 
 ## 6. Matriz de accesos
+
+### 6.1 Política por dominio
 
 | Rol | Operación | Comercial | Finanzas | Gobierno | PII |
 |---|---|---|---|---|---|
@@ -94,11 +111,49 @@ La restauración desde archivo está descrita en el runbook y se prueba al menos
 
 La seguridad a nivel de fila se implementa en Superset con filtros por usuario.
 
+### 6.2 Matriz efectiva por dataset
+
+La política por dominio se aplica sobre los cuatro datasets que publica Superset. El mapeo dominio→dataset es:
+
+- `Operación` → `mart_operations`; la celda «Solo sus envíos» se aplica sobre `core.fact_shipments` con seguridad a nivel de fila.
+- `Comercial` y `Finanzas` → `mart_commercial`.
+- `Gobierno` → `mart_governance`.
+- `PII` → acceso a datos personales (`Total` → `total`, `Enmascarado` → `masked`, `Lectura auditada` → `audited`, `Sin acceso` → `none`). Ninguno de los cuatro datasets contiene PII.
+
+La política de entrada es la semilla `dbt/seeds/access_matrix.csv` (seis roles × cuatro datasets), cargada en `meta.access_matrix` con `dbt seed`. Ese mapeo ya está cruzado con los dashboards de cada rol en `dashboards/superset/roles.yaml` (un dashboard por dataset), por lo que Operaciones queda sin `mart_commercial`: su rol no tiene el dashboard de rentabilidad comercial. `Admin` lee los cuatro datasets y no figura en `roles.yaml`, porque Superset lo crea fuera de la matriz de dashboards.
+
+La tabla siguiente publica `meta.access_matrix`: `read` es lectura del dataset y `none`, sin acceso.
+
+| Rol | mart_operations | mart_commercial | mart_governance | fact_shipments |
+|---|---|---|---|---|
+| Admin | read | read | read | read |
+| Operaciones | read | none | read | none |
+| Comercial | read | read | read | none |
+| Finanzas | read | read | read | none |
+| Gobierno | read | read | read | none |
+| Carrier_Externo | none | none | none | read (RLS `carrier_key = '{{ user_carrier_keys.get(current_username(), '') }}'`) |
+
+Acceso a PII (`pii_access` en `meta.access_matrix`): Admin `total`; Operaciones, Comercial y Finanzas `masked`; Gobierno `audited`; Carrier_Externo `none`.
+
+La cláusula de `Carrier_Externo` × `fact_shipments` es la de `dashboards/superset/rls/carrier_external.yaml`, que Superset aplica a cada usuario externo con el `carrier_key` asignado a su usuario en ese archivo.
+
+`scripts/check_access_matrix.py` comprueba la coherencia y sale distinto de 0 ante cualquier divergencia:
+
+1. La semilla y `meta.access_matrix` coinciden fila a fila.
+2. Los roles con `read` en cada dataset son los que tienen su dashboard en `roles.yaml`.
+3. La cláusula de seguridad a nivel de fila coincide con `carrier_external.yaml` y solo aparece en `Carrier_Externo` × `fact_shipments`.
+4. PostgreSQL concede lo mismo que la matriz al usuario de la conexión de Superset, `bi_reader`. Se miden sus privilegios efectivos, incluida la herencia de roles, con `has_table_privilege('bi_reader', …, 'SELECT')` sobre cada relación de `core` y `marts` leída de `pg_catalog`. El script conecta como `etl_writer` en una sesión de solo lectura, sin usar el superusuario. Diverge un dataset con `read` sin `SELECT` efectivo y un `SELECT` efectivo sobre una relación que no es uno de los cuatro datasets.
+5. La tabla de esta sección reproduce `meta.access_matrix`; el documento no se usa como fuente.
+
+Ningún archivo de `dashboards/` se modifica para cuadrar la matriz.
+
 ## 7. Linaje
 
-- **Técnico:** el grafo de dependencias de dbt.
-- **De negocio:** relación indicador → modelo → tabla → fuente.
-- **De columna:** documentado en el diccionario para los campos críticos.
+- **Técnico:** el grafo de dependencias de dbt, materializado en `meta.lineage` con una arista por padre de cada modelo de `core` y `marts` según el manifiesto de dbt; un modelo sin padres lleva una fila propia sin origen.
+- **De negocio:** relación indicador → modelo → tabla → fuente, materializada en `meta.business_lineage` con una fila por indicador de [`02_kpi_catalog.md`](02_kpi_catalog.md).
+- **De columna:** documentado en el diccionario para los campos críticos; `meta.lineage` registra aristas de columna (`edge_type = 'column'`) solo cuando el manifiesto de dbt declara dependencias de columna.
+
+El DAG diario `dag_governance_quality` reemplaza las dos tablas en cada ejecución y comprueba que ninguno de los dos grafos tiene ciclos antes de escribirlos.
 
 ## 8. Ciclo de vida y cambios
 

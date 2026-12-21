@@ -9,5 +9,6 @@ if [[ ! -f .env ]]; then
     echo "Creado .env desde .env.example. Revisa los secretos antes de continuar."
 fi
 
+make archive-dir
 docker compose up -d --wait
 docker compose ps

@@ -1,0 +1,7 @@
+version: 2
+
+seeds:
+  - name: dq_rules
+    config:
+      column_types:
+        threshold: text

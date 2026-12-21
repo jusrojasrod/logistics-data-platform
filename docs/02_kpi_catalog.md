@@ -2,7 +2,7 @@
 
 Cada indicador se define una vez y se calcula igual en todos los consumos.
 
-**Estado:** todos los indicadores están **por medir** hasta que exista una ejecución completa que los respalde. La columna «Estado» solo cambia a `medido` cuando hay fecha, valor y artefacto.
+**Estado:** un indicador está **por medir** hasta que exista una ejecución completa que lo respalde. La columna «Estado» solo cambia a `medido` cuando hay fecha, valor y artefacto; los valores medidos se registran en §4.2.
 
 Cada indicador declara diez campos:
 
@@ -80,12 +80,38 @@ Dueño del scorecard: Data Owner de Operaciones. Estado: por medir.
 
 | ID | Indicador | Definición | Fórmula | Grano | Fuente | Dimensión | Dueño | Estado | Enlace dbt |
 |---|---|---|---|---|---|---|---|---|---|
-| DG-01 | DQ Score | Puntaje ponderado de calidad sobre lo publicado en `core` y `marts` | `0.25×conformidad + 0.20×completitud + 0.20×unicidad + 0.15×validez + 0.10×integridad + 0.10×frescura` | Dataset publicado en `core`/`marts` | `meta.dq_results`, prevista en `009-governance`; aún no existe | Fecha, dataset, capa | Data Steward de Datos y gobierno | por medir | Sin modelo en este corte; persistencia prevista en `009-governance` |
+| DG-01 | DQ Score | Puntaje ponderado de calidad sobre lo publicado en `core` y `marts` | `0.25×conformidad + 0.20×completitud + 0.20×unicidad + 0.15×validez + 0.10×integridad + 0.10×frescura` | Dataset publicado en `core`/`marts` | `meta.dq_results`, fila de scorecard | Fecha, dataset, capa | Data Steward de Datos y gobierno | medido | Sin modelo dbt: lo calcula y persiste el DAG `dag_governance_quality` (§4.1) |
 | DG-02 | Tasa de rechazo | Proporción de filas ingeridas enviadas a cuarentena | `filas en cuarentena / filas ingeridas` | Dataset | `quarantine` | Fecha, dataset, sistema origen | Data Steward de Datos y gobierno | por medir | [`quarantine`](../dbt/models/quarantine/) |
 | DG-03 | Frescura (min) | Minutos transcurridos desde la última ingesta de cada dataset | `now() - max(ingested_at)` por dataset | Dataset | `meta.datasets` | Fecha, dataset, sistema origen | Data Steward de Datos y gobierno | por medir | [`mart_governance`](../dbt/models/marts/governance/mart_governance.sql) |
 | DG-04 | Cumplimiento de frescura % | Datasets dentro de su objetivo de frescura sobre los que tienen objetivo | `datasets dentro de SLO / datasets con SLO` | Dataset con SLO | `meta.datasets` | Fecha, dataset, sistema origen | Data Steward de Datos y gobierno | por medir | [`mart_governance`](../dbt/models/marts/governance/mart_governance.sql) |
 | DG-05 | Tasa de éxito del pipeline % | Ejecuciones exitosas sobre ejecuciones totales | `runs exitosos / runs totales` | Ejecución | `meta.api_runs` | Fecha, dataset | Data Steward de Datos y gobierno | por medir | [`mart_governance`](../dbt/models/marts/governance/mart_governance.sql) |
-| DG-06 | Cobertura del catálogo % | Tablas gold documentadas sobre tablas gold | `tablas gold documentadas / tablas gold` | Tabla gold | `meta.datasets` | Fecha, dataset, capa | Data Steward de Datos y gobierno | por medir | [`mart_governance`](../dbt/models/marts/governance/mart_governance.sql) |
+| DG-06 | Cobertura del catálogo % | Tablas gold documentadas sobre tablas gold | `tablas gold con descripción no vacía / tablas gold`; tablas gold = tablas de `core` y `marts` | Tabla gold | `meta.catalog_tables` | Fecha, capa | Data Steward de Datos y gobierno | medido | Sin modelo dbt: el catálogo lo materializa el DAG `dag_governance_quality` (§4.1) |
+
+### 4.1 Estado y evidencia
+
+`DG-01` y `DG-06` tienen una medición con fecha, valor y artefacto (§4.2); `DG-02` a `DG-05` siguen **por medir**. La tabla indica de dónde sale la evidencia que permite pasar cada uno a `medido`.
+
+| ID | Estado | Evidencia que exige `medido` | Artefacto |
+|---|---|---|---|
+| `DG-01` | medido | Fila `rule_id = 'scorecard'` de `meta.dq_results` con `value` (escala 0–100), `measured_on` y `rows_evaluated`; las reglas y sus pesos viven en `meta.dq_rules` y el detalle en [`06_quality_rules.md`](06_quality_rules.md) §5 | DAG `dag_governance_quality` (diario) |
+| `DG-02` | por medir | Filas en `quarantine` sobre filas ingeridas por dataset y fecha; se reporta junto al DQ Score y fuera de él ([`06_quality_rules.md`](06_quality_rules.md) §5.3) | Sin cálculo persistido |
+| `DG-03` | por medir | Minutos desde la última ingesta por dataset en `marts.mart_governance` | `dbt build` de `mart_governance` |
+| `DG-04` | por medir | Datasets dentro de `freshness_slo_minutes` sobre datasets con SLO en `marts.mart_governance` | `dbt build` de `mart_governance` |
+| `DG-05` | por medir | Ejecuciones con estado de éxito sobre el total de `meta.api_runs` | `dbt build` de `mart_governance` |
+| `DG-06` | medido | Proporción de filas de `meta.catalog_tables` con `description` no vacía; el denominador son las tablas de `core` y `marts` que el catálogo registra (`table_schema in ('core','marts')`) | DAG `dag_governance_quality` (diario) |
+
+El catálogo técnico vive en `meta.catalog_tables` y `meta.catalog_columns`, y el linaje en `meta.lineage` y `meta.business_lineage`; los cuatro se reemplazan en cada ejecución de `dag_governance_quality`. Un valor se copia a este catálogo solo desde esas tablas, con su fecha de medición y su artefacto.
+
+### 4.2 Valores medidos
+
+Valores copiados de la ejecución manual `manual__2026-12-21T20:17:08.371046+00:00` de `dag_governance_quality`, con los umbrales vigentes de `meta.dq_rules`. Un valor nuevo reemplaza a estos solo con su propia fecha, filas evaluadas y artefacto.
+
+| ID | Valor | Fecha de medición | Filas evaluadas | Artefacto | Consulta de origen |
+|---|---|---|---|---|---|
+| `DG-01` | 70.0000 (escala 0–100) | 2026-12-21 | 815916 (suma de las reglas que puntúan) | DAG `dag_governance_quality`, fila `scorecard` de `meta.dq_results` | `select to_char(value, 'FM990.0000'), rows_evaluated, measured_on from meta.dq_results where rule_id = 'scorecard' and measured_on = date '2026-12-21' order by created_at desc limit 1` |
+| `DG-06` | 100.0 % (24 de 24 tablas con descripción) | 2026-12-21 | 24 (tablas de `core` y `marts` en `meta.catalog_tables`) | DAG `dag_governance_quality`, `meta.catalog_tables` | `select to_char(100.0 * count(*) filter (where description is not null and trim(description) <> '') / count(*), 'FM990.0'), count(*) from meta.catalog_tables` |
+
+El DQ Score de 70.0000 incluye el componente de frescura en 0.0000: en la fecha de medición la última ingesta cargada en `core` era del 2026-12-13, fuera de los SLO de 1560 min (batch) y 120 min (API). El desglose por componente está en [`06_quality_rules.md`](06_quality_rules.md) §5.4.
 
 ## 5. Dimensiones de análisis
 

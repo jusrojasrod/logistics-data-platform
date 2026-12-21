@@ -1067,6 +1067,14 @@ where f.shipment_id = '<id>';
 
 Un envío con `customer_key` o `route_key` nulo no casa con `using`, porque `NULL` no es igual a `NULL`; en ese caso se une con `is not distinct from` en las tres columnas.
 
+El linaje de negocio de cada indicador (indicador → modelo → tabla → fuente) está en `meta.business_lineage`, una fila por KPI de [`02_kpi_catalog.md`](02_kpi_catalog.md) con su modelo de destino y sus tablas de origen (`source_tables`, nombres `esquema.tabla`). El linaje técnico modelo a modelo, tomado del manifiesto de dbt, está en `meta.lineage`. Las dos tablas las reemplaza el DAG `dag_governance_quality` en cada ejecución ([`05_governance_policy.md`](05_governance_policy.md) §7). Para el OTIF:
+
+```sql
+select kpi_id, model_name, source_tables
+from meta.business_lineage
+where kpi_id = 'OP-01';
+```
+
 ### 10.5 `marts.mart_commercial`
 
 Grano: una fila por combinación **observada** de `month` × `customer_key` × `route_key` × `currency_code`, con al menos una medida procedente de alguna de las cuatro fuentes; no se genera rejilla completa. `month` es el primer día del mes de la fecha de negocio de cada fuente: `pickup_date` en envíos, `invoice_date` en facturación, `settled_date` en liquidaciones y `cost_date` en costos de flota propia. La unión de claves conserva los grupos con clave nula y evita duplicar el grano al combinar fuentes con fechas de negocio distintas.
@@ -1622,7 +1630,18 @@ Cada entidad tiene tres modelos en `dbt/models/staging/tms/`, todos vistas en el
 | `version` | Número de versión SCD2; vale `1` en este corte |
 | `is_inferred` | Marca de miembro inferido; DQ-015 vigila su antigüedad como incidente (§15.7) |
 
-Los miembros inferidos se derivan solo del staging (`stg_tms__trips_valid` y `stg_tms__fuel_transactions_valid`): un id observado en un hecho sin fila en el catálogo recibe atributos de texto `'UNKNOWN'`, medidas nulas y `valid_from` igual a la primera fecha observada. Cuando llega el catálogo real, la fila se completa in-place con los atributos verdaderos e `is_inferred = false`, sin crear una segunda versión ni cambiar clave o vigencia. Las dimensiones no leen hechos publicados para no cerrar un ciclo en dbt. La PII del catálogo de conductores no se enmascara en esta capa (§2.10).
+Los miembros inferidos se derivan solo del staging (`stg_tms__trips_valid` y `stg_tms__fuel_transactions_valid`): un id observado en un hecho sin fila en el catálogo recibe atributos de texto `'UNKNOWN'`, medidas nulas y `valid_from` igual a la primera fecha observada. Cuando llega el catálogo real, la fila se completa in-place con los atributos verdaderos e `is_inferred = false`, sin crear una segunda versión ni cambiar clave o vigencia. Las dimensiones no leen hechos publicados para no cerrar un ciclo en dbt.
+
+`core.dim_driver` es la única capa publicada que recibe la PII del catálogo de conductores (§2.10) y la publica con una máscara determinista, aplicada en `dbt/models/core/dimensions/dim_driver.sql`; el tipo y la clave de las columnas no cambian:
+
+| Columna | Máscara | Forma del valor publicado |
+|---|---|---|
+| `driver_name` | Primera letra + `***` | `A***` |
+| `driver_document` | `***` + últimos 4 caracteres | `***0001` |
+| `driver_phone` | `***` + últimos 4 caracteres | `***0001` |
+| `driver_email` | `***@` + dominio | `***@example.com` |
+
+Un valor nulo o `'UNKNOWN'` (miembro inferido) se publica como `***`. Los cuatro campos contienen `***` siempre; la regla DQ-012 lo comprueba con el test `assert_dq_012_pii_masked`, que además falla si alguna columna de `marts` tiene nombre de PII ([`06_quality_rules.md`](06_quality_rules.md) §3). Los valores sin máscara quedan solo en `tms.drivers`, `raw.drivers` y las vistas de staging de conductores, fuera del alcance de `bi_reader`. El catálogo técnico (`meta.catalog_columns`) marca estos cuatro campos con `is_pii` y clasificación `Restringido` ([`05_governance_policy.md`](05_governance_policy.md) §4).
 
 Los hechos resuelven la vigencia por fecha de negocio con `valid_from <= <fecha> < valid_to` y, si la fecha precede a todas las versiones, toman la versión más antigua conocida; nunca usan `is_current`. Como todas las fechas de negocio del dataset son anteriores a la ingesta del catálogo, en la práctica la resolución recae en esa versión más antigua.
 

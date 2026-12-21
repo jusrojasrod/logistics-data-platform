@@ -187,17 +187,78 @@ python -m nexora.ingestion.api.cli freshness
 
 Imprime una línea por dataset con `now() - max(ingested_at)` en minutos y su SLO. El objetivo está en `meta.datasets.freshness_slo_minutes = 120` para las seis fuentes (T1, DQ-006b) y la marca se lee del `endpoint` del dataset en `raw.api_payloads`. `dag_ingest_apis` corre cada hora (`0 * * * *`) con una tarea por fuente y 2 reintentos. Si una fuente supera el objetivo, revisar el estado de su última fila en `meta.api_runs` y, si hay cambios de esquema, aplicar §4.4 antes de reprocesar. El contrato de las colecciones y de los recursos está en [`03_data_dictionary.md`](03_data_dictionary.md) §11.
 
-## 5. Archivo y restauración
+## 5. Archivo, restauración, alertas e incidentes
 
-- A los 6 meses, `raw` pasa a Parquet en almacenamiento de objetos.
-- El DAG de archivo verifica el conteo antes y después de exportar.
-- La restauración se prueba al menos una vez por trimestre:
+Las consultas de esta sección usan la variable `PSQL` de §4. Los comandos de Airflow se ejecutan dentro del scheduler:
 
 ```bash
-python scripts/restore_from_archive.py --partition 2025-01
+AIRFLOW="docker exec nexora-airflow-scheduler airflow"
 ```
 
-Si la restauración no cuadra, el archivo se considera inválido y se repite la exportación.
+### 5.1 Archivo de `raw`
+
+- El DAG mensual `dag_archive_raw` (`0 3 1 * *`, sin catchup, una ejecución activa a la vez) exporta a Parquet las particiones de `raw` fuera de la ventana caliente de 6 meses ([`05_governance_policy.md`](05_governance_policy.md) §5). Queda pausado al crearse.
+- Una partición es un mes UTC de `ingested_at` (`YYYY-MM`). Sin parámetro, el DAG exporta las particiones frías que aún no tienen `manifest.json`.
+- Cada partición queda en `data/archive/<YYYY-MM>/` con un `<tabla>.parquet` por tabla de `raw` y un `manifest.json` con, por tabla, el conteo de filas, `source_row_count`, el SHA-256 del Parquet y las columnas con su tipo de PostgreSQL. `jsonb` se exporta como texto.
+- El conteo se comprueba antes y después de exportar: filas contadas en la fuente, filas escritas y filas leídas del Parquet deben coincidir. El archivo solo lee `raw`: no borra ni modifica filas.
+- `data/archive/` no está versionado. Airflow escribe con `uid 50000`; si la carpeta no existe o tiene otro dueño, `make archive-dir` la crea con dueño `50000:0` y modo `775`.
+
+Archivo manual de una partición concreta:
+
+```bash
+$AIRFLOW dags test dag_archive_raw <fecha ISO> --conf '{"partition":"YYYY-MM"}'
+ls data/archive/YYYY-MM/
+```
+
+### 5.2 Restauración de prueba
+
+La restauración de prueba escribe en el esquema `archive_restore`, cuyo dueño es `etl_writer`. Lo crea de forma idempotente `make db-grants` (`infra/postgres/init/05_grants.sql`), sin conceder `CREATE` sobre la base. En un volumen nuevo lo crea el init de PostgreSQL. Antes de restaurar, comprobar que existe con ese dueño:
+
+```bash
+make db-grants
+$PSQL -c "select pg_get_userbyid(nspowner) from pg_namespace where nspname = 'archive_restore'"
+```
+
+Restauración:
+
+```bash
+PATH="$PWD/.venv/bin:$PATH" bash scripts/restore_from_archive.py --partition YYYY-MM --target-schema archive_restore
+```
+
+- El script conecta como `etl_writer` con `NEXORA_PG_DSN` y `ETL_WRITER_PASSWORD` (del entorno o de `.env`).
+- Rechaza como destino los esquemas protegidos (`raw`, `stg`, `core`, `marts`, `meta`, `quarantine`, `tms`).
+- Verifica el SHA-256 y el conteo de cada Parquet contra `manifest.json` antes de conectar. Una partición alterada sale con código 1 sin tocar la base.
+- Restaura todas las tablas en una transacción y compara el conteo del manifiesto con el de cada tabla restaurada. Cualquier diferencia deshace la transacción y sale con código 1.
+- `--replace` recrea las tablas que ya existan en el destino; sin él, una tabla existente hace fallar la restauración. `--archive-dir <carpeta>` restaura desde otra copia del archivo.
+
+La restauración se prueba al menos una vez por trimestre. Si no cuadra, el archivo de esa partición se considera inválido: se repite la exportación con `dag_archive_raw` y la partición forzada (§5.1) y se vuelve a restaurar. Al terminar la prueba, las tablas de `archive_restore` se pueden eliminar; el esquema se conserva.
+
+### 5.3 Triage de alertas de calidad
+
+El DAG diario `dag_governance_quality` (`0 4 * * *`) evalúa las reglas de `meta.dq_rules` ([`06_quality_rules.md`](06_quality_rules.md) §3) y registra una alerta en `meta.dq_alerts` por cada regla que incumple su umbral. Solo DQ-008 y DQ-012 hacen fallar el DAG. En ese caso el callback de fallo escribe `DQ_ALERT_CALLBACK <run_id>` en el log de Airflow y marca `notified_at` en las alertas de esa ejecución. El resto de reglas deja la alerta y la ejecución termina.
+
+1. Localizar las alertas de la última ejecución:
+
+   ```bash
+   $PSQL -c "select run_id, rule_id, dataset_name, observed_value, threshold, severity, action, notified_at from meta.dq_alerts where run_id = (select run_id from meta.dq_alerts order by created_at desc limit 1) order by severity, rule_id"
+   ```
+
+2. Si el DAG falló, buscar `DQ_ALERT_CALLBACK` en el log de la tarea `evaluate_quality` (interfaz de Airflow o salida de `airflow dags test`) y confirmar que las alertas de ese `run_id` tienen `notified_at`.
+3. Comparar el valor observado con el de ejecuciones anteriores en `meta.dq_results` (`rule_id`, `value`, `rows_evaluated`, `measured_on`) para distinguir un fallo puntual de una tendencia.
+4. Aplicar la acción declarada en la alerta: «Cuarentena» y «Deduplicar» se revisan en la cuarentena y el staging de la fuente (§3); «Inferido + alerta», en los miembros inferidos de la dimensión; «Alerta», con el diagnóstico de §3; «Bloqueo + alerta» detiene la publicación hasta corregir la causa.
+5. Corregir en la fuente o en el modelo, reconstruir con `dbt build --select <modelo>+` (§4) y volver a ejecutar `$AIRFLOW dags test dag_governance_quality <fecha ISO>`. La regla debe dejar de generar alerta.
+6. No ajustar umbrales para que una regla pase ([`06_quality_rules.md`](06_quality_rules.md) §6).
+
+### 5.4 Ciclo de incidentes
+
+Una alerta que afecta a lo publicado o al acceso se gestiona como incidente con la severidad de [`05_governance_policy.md`](05_governance_policy.md) §9, según su efecto. Por ejemplo, DQ-012 fallida es un posible acceso indebido a PII (Crítica), una frescura fuera de SLO es Alta y una cuarentena por encima del umbral es Media.
+
+1. **Detección:** alerta en `meta.dq_alerts`, fallo de un DAG o aviso de un usuario.
+2. **Clasificación:** severidad según §9 de la política y responsable según el dominio.
+3. **Contención:** en Crítica, inmediata. Ante un acceso indebido, retirar el acceso del rol afectado en Superset y comprobar la matriz con `PATH="$PWD/.venv/bin:$PATH" python scripts/check_access_matrix.py`. Ante un dato incorrecto publicado, detener su publicación.
+4. **Diagnóstico:** el mismo día en Alta y en 48 h en Media, con las consultas de §5.3.
+5. **Corrección:** reproceso de §4 y nueva ejecución de `dag_governance_quality` hasta que la regla deje de generar alerta.
+6. **Cierre:** registro con causa raíz y acciones. Las incidencias críticas llevan post-mortem.
 
 ## 6. Respaldos
 

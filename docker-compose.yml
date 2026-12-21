@@ -25,12 +25,18 @@ x-airflow-common: &airflow-common
     NEXORA_MONGO_APP_DSN: mongodb://nexora_app:${MONGO_APP_PASSWORD:-change-me}@mongo:27017/?authSource=admin
     # La caché de fuentes externas no puede vivir en ./data, que se monta de solo lectura.
     NEXORA_API_CACHE_DIR: /opt/airflow/api_cache
+    # Gobierno: archivo Parquet fuera de git, documentación y manifiesto de dbt.
+    NEXORA_ARCHIVE_DIR: /opt/airflow/archive
+    NEXORA_DOCS_DIR: /opt/airflow/docs
+    NEXORA_DBT_MANIFEST: /opt/airflow/dbt/target/manifest.json
   volumes:
     - ./airflow/dags:/opt/airflow/dags
     - ./airflow/plugins:/opt/airflow/plugins
     - ./dbt:/opt/airflow/dbt
     - ./src:/opt/airflow/src
     - ./data:/opt/airflow/data:ro
+    - ./data/archive:/opt/airflow/archive:rw
+    - ./docs:/opt/airflow/docs:ro
     - airflow-logs:/opt/airflow/logs
     - airflow-auth:/opt/airflow/auth
   user: "${AIRFLOW_UID:-50000}:0"

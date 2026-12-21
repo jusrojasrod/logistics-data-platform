@@ -60,6 +60,11 @@ class Settings(BaseSettings):
 
     data_dir: str = "data"
 
+    # Gobierno: archivo Parquet fuera de git, documentación y manifiesto de dbt.
+    archive_dir: str = "data/archive"
+    docs_dir: str = "docs"
+    dbt_manifest: str = "dbt/target/manifest.json"
+
     def etl_conninfo(self) -> str:
         """Cadena de conexión de `etl_writer` con la contraseña del entorno."""
         return _with_password(self.pg_dsn, self.etl_writer_password)

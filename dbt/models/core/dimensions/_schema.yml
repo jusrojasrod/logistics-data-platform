@@ -62,3 +62,24 @@ models:
         data_tests:
           - unique
           - not_null
+
+  - name: dim_date
+    description: >
+      Calendario diario continuo entre la menor y la mayor pickup_date de
+      stg_tms__shipments_valid; una fila por día. Si no hay envíos válidos, la
+      tabla queda vacía.
+    columns:
+      - name: date_key
+        description: "Día del calendario; una fila por día."
+      - name: year_number
+        description: "Año."
+      - name: quarter_number
+        description: "Trimestre, de 1 a 4."
+      - name: month_number
+        description: "Mes, de 1 a 12."
+      - name: iso_year_number
+        description: "Año ISO 8601 al que pertenece la semana."
+      - name: iso_week_number
+        description: "Semana ISO 8601, de 1 a 53."
+      - name: day_of_week_number
+        description: "Día de la semana ISO 8601: 1 = lunes, 7 = domingo."
