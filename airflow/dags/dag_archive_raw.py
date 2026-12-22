@@ -17,6 +17,8 @@ from zoneinfo import ZoneInfo
 
 from airflow.sdk import dag, get_current_context, task
 
+from nexora.governance.pipeline_runs import record_dag_failure, record_dag_success
+
 
 @dag(
     dag_id="dag_archive_raw",
@@ -35,6 +37,8 @@ from airflow.sdk import dag, get_current_context, task
         "retry_delay": timedelta(minutes=5),
         "retry_exponential_backoff": True,
     },
+    on_success_callback=record_dag_success,
+    on_failure_callback=record_dag_failure,
 )
 def dag_archive_raw() -> None:
     @task

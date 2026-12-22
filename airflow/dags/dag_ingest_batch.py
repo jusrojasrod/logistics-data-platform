@@ -11,6 +11,8 @@ from zoneinfo import ZoneInfo
 
 from airflow.sdk import dag, task
 
+from nexora.governance.pipeline_runs import record_dag_failure, record_dag_success
+
 
 @dag(
     dag_id="dag_ingest_batch",
@@ -29,6 +31,8 @@ from airflow.sdk import dag, task
         "retry_delay": timedelta(minutes=5),
         "retry_exponential_backoff": True,
     },
+    on_success_callback=record_dag_success,
+    on_failure_callback=record_dag_failure,
 )
 def dag_ingest_batch() -> None:
     @task

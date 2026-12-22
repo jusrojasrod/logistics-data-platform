@@ -19,6 +19,8 @@ from zoneinfo import ZoneInfo
 
 from airflow.sdk import dag, task
 
+from nexora.governance.pipeline_runs import record_dag_failure, record_dag_success
+
 LOGGER = logging.getLogger(__name__)
 
 MARK_NOTIFIED_QUERY: str = (
@@ -62,6 +64,8 @@ def notify_dq_alerts(context: dict[str, Any]) -> None:
         "retry_exponential_backoff": True,
         "on_failure_callback": notify_dq_alerts,
     },
+    on_success_callback=record_dag_success,
+    on_failure_callback=record_dag_failure,
 )
 def dag_governance_quality() -> None:
     @task
