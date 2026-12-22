@@ -1,13 +1,17 @@
 """Pruebas de ``scripts/restore_backup.py`` sin base de datos ni Docker.
 
-``subprocess.run`` del script se sustituye por uno falso que responde a
-``pg_restore -l`` con una lista TOC sintética y registra el ``argv``, la entrada
-y el entorno del ``docker exec`` de la restauración. Las conexiones se sustituyen
-por una fábrica falsa; los volcados y manifiestos se escriben en ``tmp_path``.
+``subprocess.run`` y ``subprocess.Popen`` del script se sustituyen por dobles
+que responden a ``pg_restore -l`` con una lista TOC sintética, a
+``pg_restore -f -`` con un SQL sintético y a ``psql`` con un código configurable,
+y registran el ``argv``, la entrada y el entorno de cada ``docker exec``. Las
+conexiones se sustituyen por una fábrica falsa; los volcados, manifiestos y
+archivos temporales se escriben en ``tmp_path``.
 """
 
 from __future__ import annotations
 
+import io
+import os
 import subprocess
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -50,25 +54,94 @@ def _settings(password: str | None = SENTINEL, dsn_password: str | None = None) 
     return Settings(**values)
 
 
+SET_LINE = b"SET transaction_timeout = 0;\n"
+SQL_HEAD = b"--\n-- PostgreSQL database dump\n--\n\\restrict abc\n\nSET statement_timeout = 0;\n"
+SQL_TAIL = (
+    b"SET client_encoding = 'UTF8';\n"
+    b"DROP TABLE IF EXISTS core.dim_carrier;\n"
+    b"COPY core.dim_carrier (carrier_id, name) FROM stdin;\n"
+    b"1\tTransportes \xc3\x91and\xc3\xba\n"
+    b"\\.\n"
+    b"\\unrestrict abc\n"
+)
+SQL = SQL_HEAD + SET_LINE + SQL_TAIL
+
+
+class FakeProcess:
+    """``Popen`` falso de ``pg_restore -f -``: guarda el stdin y sirve ``stdout``."""
+
+    def __init__(self, stdout: bytes, returncode: int, stderr: bytes, errors: Any) -> None:
+        self.stdin = io.BytesIO()
+        self.stdin.close = lambda: None  # type: ignore[method-assign]
+        self.stdout = io.BytesIO(stdout)
+        self.returncode = returncode
+        self.killed = False
+        errors.write(stderr)
+
+    def wait(self) -> int:
+        return self.returncode
+
+    def kill(self) -> None:
+        self.killed = True
+
+
 class FakeDocker:
-    """``subprocess.run`` falso para ``pg_restore -l`` y la restauración."""
+    """Dobles de ``subprocess.run`` y ``subprocess.Popen`` para las tres llamadas."""
 
-    def __init__(self, fail_restore: bool = False) -> None:
+    def __init__(self, sql: bytes = SQL, restore_code: int = 0, psql_code: int = 0) -> None:
         self.calls: list[dict[str, Any]] = []
-        self.fail_restore = fail_restore
+        self.sql = sql
+        self.restore_code = restore_code
+        self.psql_code = psql_code
+        self.processes: list[FakeProcess] = []
 
-    def __call__(self, argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
-        self.calls.append({"argv": list(argv), **kwargs})
+    def run(self, argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[Any]:
+        call: dict[str, Any] = {"argv": list(argv), "kind": "run", **kwargs}
+        self.calls.append(call)
         if "-l" in argv:
             return subprocess.CompletedProcess(argv, 0, TOC, "")
-        if self.fail_restore:
-            raise subprocess.CalledProcessError(1, argv, "", "pg_restore: error: simulado")
-        return subprocess.CompletedProcess(argv, 0, "", "")
+        assert restore.PSQL_BINARY in argv
+        sql_file = kwargs["stdin"]
+        call["sql"] = sql_file.read()
+        call["sql_path"] = sql_file.name
+        call["sql_mode"] = os.stat(sql_file.name).st_mode & 0o777
+        stderr = b"psql:<stdin>:12: ERROR:  simulado\n" if self.psql_code else b""
+        return subprocess.CompletedProcess(argv, self.psql_code, None, stderr)
 
-    def restore_call(self) -> dict[str, Any]:
-        calls = [call for call in self.calls if "-L" in call["argv"]]
+    def popen(self, argv: list[str], **kwargs: Any) -> FakeProcess:
+        stderr = b"pg_restore: error: simulado\n" if self.restore_code else b""
+        process = FakeProcess(self.sql, self.restore_code, stderr, kwargs["stderr"])
+        self.calls.append({"argv": list(argv), "kind": "popen", "process": process, **kwargs})
+        self.processes.append(process)
+        return process
+
+    def install(self, monkeypatch: pytest.MonkeyPatch) -> FakeDocker:
+        monkeypatch.setattr(restore.subprocess, "run", self.run)
+        monkeypatch.setattr(restore.subprocess, "Popen", self.popen)
+        return self
+
+    def call(self, marker: str) -> dict[str, Any]:
+        calls = [call for call in self.calls if marker in call["argv"]]
         assert len(calls) == 1
         return calls[0]
+
+    def list_call(self) -> dict[str, Any]:
+        return self.call("-l")
+
+    def sql_call(self) -> dict[str, Any]:
+        return self.call("-f")
+
+    def psql_calls(self) -> list[dict[str, Any]]:
+        return [call for call in self.calls if restore.PSQL_BINARY in call["argv"]]
+
+
+@pytest.fixture
+def temp_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Carpeta de los archivos temporales del script, vacía al empezar."""
+    folder = tmp_path / "tmp"
+    folder.mkdir()
+    monkeypatch.setattr(restore.tempfile, "tempdir", str(folder))
+    return folder
 
 
 # Guardia de --target-db
@@ -244,48 +317,150 @@ def test_restore_conninfo_has_no_password() -> None:
     assert "password" not in params
 
 
-def test_restore_argv_has_no_password(monkeypatch: pytest.MonkeyPatch) -> None:
-    fake = FakeDocker()
-    monkeypatch.setattr(restore.subprocess, "run", fake)
+def test_restore_argv_has_no_password(monkeypatch: pytest.MonkeyPatch, temp_dir: Path) -> None:
+    fake = FakeDocker().install(monkeypatch)
     settings = _settings(password=SENTINEL, dsn_password=SENTINEL)
     dump = PurePosixPath("/opt/airflow/backups/20261220T060005Z/nexora.dump")
 
     restore.restore_dump(settings, TARGET, dump)
 
-    assert len(fake.calls) == 2
+    assert len(fake.calls) == 3
     for call in fake.calls:
         assert not [arg for arg in call["argv"] if SENTINEL in arg]
-    call = fake.restore_call()
-    argv = call["argv"]
+
+    for call in (fake.list_call(), fake.sql_call()):
+        argv = call["argv"]
+        assert argv[:2] == ["docker", "exec"]
+        assert "pg_restore" in argv
+        assert not [arg for arg in argv if "PGPASSWORD" in arg]
+        assert not [arg for arg in argv if arg.startswith("--dbname")]
+        assert "PGPASSWORD" not in (call.get("env") or {})
+
+    sql_argv = fake.sql_call()["argv"]
+    for option in ("-f", "-", "-L", "/dev/stdin", "--clean", "--if-exists"):
+        assert option in sql_argv
+    for option in ("--no-owner", "--no-privileges"):
+        assert option in sql_argv
+    assert sql_argv[sql_argv.index("-f") + 1] == "-"
+    assert sql_argv[sql_argv.index("-L") + 1] == "/dev/stdin"
+    assert sql_argv[-1] == str(dump)
+    for option in ("--exit-on-error", "--no-password"):
+        assert option not in sql_argv
+    toc_sent = fake.sql_call()["process"].stdin.getvalue().decode()
+    assert "pg_stat_statements" not in toc_sent
+    assert "TABLE DATA core dim_carrier nexora" in toc_sent
+
+    (psql,) = fake.psql_calls()
+    argv = psql["argv"]
     assert argv[:2] == ["docker", "exec"]
-    assert "PGPASSWORD" in argv
+    assert "-i" in argv
     assert argv[argv.index("PGPASSWORD") - 1] == "-e"
     assert not [arg for arg in argv if arg.startswith("PGPASSWORD=")]
-    for option in (
-        "--clean",
-        "--if-exists",
-        "--no-owner",
-        "--no-privileges",
-        "--exit-on-error",
-        "--no-password",
-    ):
+    assert "/usr/python/bin/psql" in argv
+    assert argv[argv.index("-v") + 1] == "ON_ERROR_STOP=1"
+    for option in ("--single-transaction", "--no-password", "--no-psqlrc"):
         assert option in argv
-    assert argv[argv.index("-L") + 1] == "/dev/stdin"
-    assert argv[-1] == str(dump)
     dbname = next(arg for arg in argv if arg.startswith("--dbname="))
     params = conninfo_to_dict(dbname.removeprefix("--dbname="))
     assert params["host"] == "postgres"
     assert params["dbname"] == TARGET
     assert "password" not in params
-    assert call["env"]["PGPASSWORD"] == SENTINEL
-    assert "pg_stat_statements" not in call["input"]
-    assert "TABLE DATA core dim_carrier nexora" in call["input"]
+    assert psql["env"]["PGPASSWORD"] == SENTINEL
 
 
-def test_restore_failure_raises_restore_error(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(restore.subprocess, "run", FakeDocker(fail_restore=True))
-    with pytest.raises(restore.RestoreError, match="simulado"):
+# Filtro del SQL de pg_restore
+
+
+def _filter(sql: bytes) -> bytes:
+    sink = io.BytesIO()
+    written = restore.filter_sql(io.BytesIO(sql), sink)
+    assert written == len(sink.getvalue())
+    return sink.getvalue()
+
+
+def test_transaction_timeout_single_line_is_removed() -> None:
+    assert _filter(SQL) == SQL_HEAD + SQL_TAIL
+
+
+def test_transaction_timeout_absent_leaves_sql_unchanged() -> None:
+    sql = SQL_HEAD + SQL_TAIL
+    assert _filter(sql) == sql
+
+
+def test_transaction_timeout_twice_is_an_error() -> None:
+    with pytest.raises(restore.RestoreError, match="más de una vez"):
+        _filter(SQL_HEAD + SET_LINE + SQL_TAIL + SET_LINE)
+
+
+@pytest.mark.parametrize(
+    "variant",
+    [
+        b"SET transaction_timeout = 5;\n",
+        b"SET transaction_timeout  = 0;\n",
+        b" SET transaction_timeout = 0;\n",
+        b"SET transaction_timeout = 0; \n",
+        b"SET transaction_timeout=0;\n",
+        b"SET transaction_timeout = 0;\r\n",
+        b"set transaction_timeout = 0;\n",
+    ],
+)
+def test_transaction_timeout_variants_pass_intact(variant: bytes) -> None:
+    sql = SQL_HEAD + variant + SQL_TAIL
+    assert _filter(sql) == sql
+    assert _filter(SQL_HEAD + variant + SET_LINE + SQL_TAIL) == sql
+
+
+def test_transaction_timeout_last_line_without_newline_is_removed() -> None:
+    assert _filter(SQL_TAIL + SET_LINE.rstrip(b"\n")) == SQL_TAIL
+
+
+def test_transaction_timeout_twice_does_not_run_psql(
+    monkeypatch: pytest.MonkeyPatch, temp_dir: Path
+) -> None:
+    fake = FakeDocker(sql=SET_LINE + SQL + SET_LINE).install(monkeypatch)
+    with pytest.raises(restore.RestoreError, match="más de una vez"):
         restore.restore_dump(_settings(), TARGET, PurePosixPath("/opt/airflow/backups/x.dump"))
+    assert fake.psql_calls() == []
+    assert fake.processes[0].killed
+    assert list(temp_dir.iterdir()) == []
+
+
+# Restauración: SQL aplicado, fallos y archivo temporal
+
+
+def test_restore_applies_filtered_sql_and_removes_temp_file(
+    monkeypatch: pytest.MonkeyPatch, temp_dir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake = FakeDocker().install(monkeypatch)
+    size = restore.restore_dump(_settings(), TARGET, PurePosixPath("/opt/airflow/backups/x.dump"))
+    (psql,) = fake.psql_calls()
+    assert psql["sql"] == SQL_HEAD + SQL_TAIL
+    assert size == len(SQL_HEAD + SQL_TAIL)
+    assert f"SQL generado: {size} bytes" in capsys.readouterr().out
+    assert psql["sql_mode"] == 0o600
+    assert Path(psql["sql_path"]).parent == temp_dir
+    assert psql["stdout"] == subprocess.DEVNULL
+    assert list(temp_dir.iterdir()) == []
+
+
+def test_pg_restore_failure_does_not_run_psql(
+    monkeypatch: pytest.MonkeyPatch, temp_dir: Path
+) -> None:
+    fake = FakeDocker(restore_code=1).install(monkeypatch)
+    with pytest.raises(restore.RestoreError, match="código 1: pg_restore: error: simulado"):
+        restore.restore_dump(_settings(), TARGET, PurePosixPath("/opt/airflow/backups/x.dump"))
+    assert fake.psql_calls() == []
+    assert list(temp_dir.iterdir()) == []
+
+
+def test_psql_failure_is_reported_and_temp_file_removed(
+    monkeypatch: pytest.MonkeyPatch, temp_dir: Path
+) -> None:
+    fake = FakeDocker(psql_code=3).install(monkeypatch)
+    with pytest.raises(restore.RestoreError, match="psql falló con código 3: .*ERROR:  simulado"):
+        restore.restore_dump(_settings(), TARGET, PurePosixPath("/opt/airflow/backups/x.dump"))
+    assert len(fake.psql_calls()) == 1
+    assert list(temp_dir.iterdir()) == []
 
 
 # Flujo completo con manifiestos sintéticos
@@ -313,20 +488,23 @@ def _full_run(
     monkeypatch: pytest.MonkeyPatch,
     restored_counts: dict[str, int],
     nexora_after: dict[str, int] | None = None,
+    psql_code: int = 0,
 ) -> tuple[int, FakeDocker]:
+    temp_dir = tmp_path / "tmp"
+    temp_dir.mkdir()
     root = tmp_path / "data" / "backups"
     _synthetic_run(root)
     monkeypatch.setattr(restore, "HOST_BACKUP_DIR", root)
     monkeypatch.setattr(restore, "load_settings", _settings)
-    fake = FakeDocker()
-    monkeypatch.setattr(restore.subprocess, "run", fake)
+    monkeypatch.setattr(restore.tempfile, "tempdir", str(temp_dir))
+    fake = FakeDocker(psql_code=psql_code).install(monkeypatch)
     nexora_counts = [dict(ROW_COUNTS), nexora_after or dict(ROW_COUNTS)]
 
     def factory(conninfo: str) -> FakeConnection:
         dbname = conninfo_to_dict(conninfo)["dbname"]
         if dbname == TARGET:
             return FakeConnection("etl_writer", restored_counts)
-        if fake.calls:
+        if fake.psql_calls():
             return FakeConnection("etl_writer", nexora_counts[1])
         return FakeConnection("etl_writer", nexora_counts[0])
 
@@ -342,7 +520,21 @@ def test_main_restores_and_matches(
     assert code == restore.EXIT_OK
     assert "core.dim_carrier | 12 | 12" in out
     assert "conteos iguales: 3 tablas" in out
-    assert fake.restore_call()["argv"][-1] == "/opt/airflow/backups/20261220T060005Z/nexora.dump"
+    assert f"SQL generado: {len(SQL_HEAD + SQL_TAIL)} bytes" in out
+    assert fake.sql_call()["argv"][-1] == "/opt/airflow/backups/20261220T060005Z/nexora.dump"
+    assert list((tmp_path / "tmp").iterdir()) == []
+
+
+def test_main_psql_failure_exits_1_with_stderr(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code, fake = _full_run(tmp_path, monkeypatch, dict(ROW_COUNTS), psql_code=3)
+    err = capsys.readouterr().err
+    assert code == restore.EXIT_FAILED
+    assert "psql falló con código 3" in err
+    assert "ERROR:  simulado" in err
+    assert len(fake.psql_calls()) == 1
+    assert list((tmp_path / "tmp").iterdir()) == []
 
 
 def test_main_count_mismatch_exits_1(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -367,8 +559,7 @@ def test_main_altered_dump_exits_1_without_restoring(
     dump.write_bytes(bytes(data))
     monkeypatch.setattr(restore, "HOST_BACKUP_DIR", root)
     monkeypatch.setattr(restore, "load_settings", _settings)
-    fake = FakeDocker()
-    monkeypatch.setattr(restore.subprocess, "run", fake)
+    fake = FakeDocker().install(monkeypatch)
     opened: list[str] = []
 
     def factory(conninfo: str) -> FakeConnection:
@@ -389,8 +580,7 @@ def test_main_outside_mount_exits_1(
     _synthetic_run(root)
     monkeypatch.setattr(restore, "HOST_BACKUP_DIR", tmp_path / "data" / "backups")
     monkeypatch.setattr(restore, "load_settings", _settings)
-    fake = FakeDocker()
-    monkeypatch.setattr(restore.subprocess, "run", fake)
+    fake = FakeDocker().install(monkeypatch)
     factory = lambda conninfo: FakeConnection("etl_writer", dict(ROW_COUNTS))  # noqa: E731
     code = restore.main(["--target-db", TARGET, "--backup-dir", str(root)], conn_factory=factory)
     assert code == restore.EXIT_FAILED

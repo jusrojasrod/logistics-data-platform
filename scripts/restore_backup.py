@@ -25,19 +25,28 @@
 # 3. Requires the folder to live inside the destination mounted in the Airflow
 #    container (`data/backups` of the repo <-> `/opt/airflow/backups`).
 # 4. Counts the tables of core, marts and meta in `nexora` (before).
-# 5. Reads the TOC list with `pg_restore -l` in the Airflow container, drops the
-#    `pg_stat_statements` extension (not trusted and not part of the data) and
-#    restores with `pg_restore -L /dev/stdin --clean --if-exists --no-owner
-#    --no-privileges --exit-on-error --no-password`.
+# 5. Reads the TOC list with `pg_restore -l` in the Airflow container and drops
+#    the `pg_stat_statements` extension (not trusted and not part of the data).
+#    `pg_restore -f - -L /dev/stdin --clean --if-exists --no-owner
+#    --no-privileges` turns the dump into plain SQL on stdout without
+#    connecting to any database. The output is streamed into a temporary host
+#    file (mode 0600, always deleted at the end) without the exact line
+#    `SET transaction_timeout = 0;`, a PostgreSQL 17+ setting that the 16 server
+#    rejects; every other line is kept byte for byte. If that line appears more
+#    than once, or `pg_restore` exits non-zero, the script exits with 1 without
+#    running `psql`. The size of the SQL is printed, and `psql` 18 of the
+#    Airflow image applies it in a single transaction with `ON_ERROR_STOP=1`, so
+#    any SQL error rolls everything back.
 # 6. Compares the restored count of every table with `row_counts` of the
 #    manifest; both sets of tables must match.
 # 7. Counts `nexora` again (after) and requires it to be unchanged.
 #
 # Connection: NEXORA_PG_DSN and ETL_WRITER_PASSWORD (etl_writer), from the
-# environment or from `.env` at the repo root. `pg_restore` gets a connection
-# string without password and with `host=postgres` (compose network); the
-# password travels only in `PGPASSWORD` of the environment of
-# `docker exec -e PGPASSWORD`, never in the argument list.
+# environment or from `.env` at the repo root. `psql` gets a connection string
+# without password and with `host=postgres` (compose network); the password
+# travels only in `PGPASSWORD` of the environment of `docker exec -e PGPASSWORD`,
+# never in the argument list. Neither `pg_restore` call connects to a database
+# or receives the password.
 # Backup folder: `--backup-dir` or NEXORA_BACKUP_DIR (default `data/backups`,
 # relative to the repo root).
 
@@ -48,10 +57,11 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import IO, Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT / "src") not in sys.path:
@@ -76,6 +86,7 @@ DUMP_FILE = f"{SOURCE_DATABASE}{backup.DUMP_SUFFIX}"
 COMPLETED_RUN_PATTERN = re.compile(r"^\d{8}T\d{6}Z$", re.ASCII)
 
 AIRFLOW_CONTAINER = "nexora-airflow-scheduler"
+PSQL_BINARY = "/usr/python/bin/psql"
 COMPOSE_DB_HOST = "postgres"
 COMPOSE_DB_PORT = "5432"
 
@@ -90,6 +101,12 @@ EXCLUDED_TOC_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"\sEXTENSION - pg_stat_statements(\s|$)"),
     re.compile(r"\sCOMMENT - EXTENSION pg_stat_statements(\s|$)"),
 )
+
+
+# `pg_restore` 18 always writes this session setting; PostgreSQL 16 does not
+# know it. Only a line exactly equal to it is dropped, and at most once.
+UNSUPPORTED_SET_LINE = b"SET transaction_timeout = 0;"
+TEMP_SQL_PREFIX = "nexora_restore_"
 
 
 class RestoreError(RuntimeError):
@@ -156,7 +173,7 @@ def etl_password(settings: Any) -> str:
 
 
 def restore_conninfo(settings: Any, target: str) -> str:
-    """Connection string of ``target`` for ``pg_restore`` inside compose, without password."""
+    """Connection string of ``target`` for ``psql`` inside compose, without password."""
     params = conninfo_to_dict(settings.pg_dsn)
     params.pop("password", None)
     params.update(host=COMPOSE_DB_HOST, port=COMPOSE_DB_PORT, dbname=target)
@@ -177,7 +194,28 @@ def list_argv(dump: PurePosixPath) -> list[str]:
     return ["docker", "exec", AIRFLOW_CONTAINER, "pg_restore", "-l", str(dump)]
 
 
-def restore_argv(dump: PurePosixPath, conninfo: str) -> list[str]:
+def sql_argv(dump: PurePosixPath) -> list[str]:
+    """``pg_restore`` that writes plain SQL to stdout, reading the TOC list from stdin."""
+    return [
+        "docker",
+        "exec",
+        "-i",
+        AIRFLOW_CONTAINER,
+        "pg_restore",
+        "-f",
+        "-",
+        "-L",
+        "/dev/stdin",
+        "--clean",
+        "--if-exists",
+        "--no-owner",
+        "--no-privileges",
+        str(dump),
+    ]
+
+
+def psql_argv(conninfo: str) -> list[str]:
+    """``psql`` 18 of the Airflow image that applies SQL from stdin in one transaction."""
     return [
         "docker",
         "exec",
@@ -185,17 +223,14 @@ def restore_argv(dump: PurePosixPath, conninfo: str) -> list[str]:
         "-e",
         "PGPASSWORD",
         AIRFLOW_CONTAINER,
-        "pg_restore",
-        "-L",
-        "/dev/stdin",
-        "--clean",
-        "--if-exists",
-        "--no-owner",
-        "--no-privileges",
-        "--exit-on-error",
+        PSQL_BINARY,
+        "--no-psqlrc",
+        "--quiet",
+        "-v",
+        "ON_ERROR_STOP=1",
+        "--single-transaction",
         "--no-password",
         f"--dbname={conninfo}",
-        str(dump),
     ]
 
 
@@ -209,18 +244,104 @@ def _run(argv: list[str], what: str, **kwargs: Any) -> subprocess.CompletedProce
         raise RestoreError(f"{what} no se pudo ejecutar: {error}") from None
 
 
-def restore_dump(settings: Any, target: str, dump: PurePosixPath) -> None:
-    """Restore ``dump`` (a path inside the Airflow container) into ``target``."""
+def filter_sql(source: IO[bytes], sink: IO[bytes]) -> int:
+    """Copy ``source`` to ``sink`` line by line without :data:`UNSUPPORTED_SET_LINE`.
+
+    Only a whole line equal to it is dropped; any variant passes unchanged.
+    Raises :class:`RestoreError` when it appears more than once. Returns the
+    number of bytes written.
+    """
+    seen = 0
+    written = 0
+    for line in source:
+        content = line[:-1] if line.endswith(b"\n") else line
+        if content == UNSUPPORTED_SET_LINE:
+            seen += 1
+            if seen > 1:
+                raise RestoreError(
+                    f"la línea {UNSUPPORTED_SET_LINE.decode()!r} aparece más de una vez "
+                    "en el SQL generado; no se aplica"
+                )
+            continue
+        sink.write(line)
+        written += len(line)
+    return written
+
+
+def generate_sql(dump: PurePosixPath, toc: str, sink: IO[bytes]) -> int:
+    """Stream the SQL of ``dump`` into ``sink`` through :func:`filter_sql`."""
+    with tempfile.TemporaryFile() as errors:
+        try:
+            process = subprocess.Popen(
+                sql_argv(dump),
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=errors,
+            )
+        except OSError as error:
+            raise RestoreError(f"pg_restore -f - no se pudo ejecutar: {error}") from None
+        try:
+            assert process.stdin is not None and process.stdout is not None
+            try:
+                process.stdin.write(toc.encode("utf-8"))
+                process.stdin.close()
+            except BrokenPipeError:
+                pass
+            written = filter_sql(process.stdout, sink)
+        except BaseException:
+            process.kill()
+            process.wait()
+            raise
+        finally:
+            if process.stdout is not None:
+                process.stdout.close()
+        code = process.wait()
+        if code != 0:
+            errors.seek(0)
+            detail = errors.read().decode("utf-8", errors="replace").strip()
+            raise RestoreError(f"pg_restore -f - falló con código {code}: {detail}")
+    return written
+
+
+def apply_sql(sql: IO[bytes], conninfo: str, password: str) -> None:
+    """Feed ``sql`` to ``psql`` in the Airflow container; stderr becomes the error."""
+    env = {**os.environ, "PGPASSWORD": password}
+    try:
+        result = subprocess.run(
+            psql_argv(conninfo),
+            stdin=sql,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            env=env,
+            check=False,
+        )
+    except OSError as error:
+        raise RestoreError(f"psql no se pudo ejecutar: {error}") from None
+    if result.returncode != 0:
+        detail = (result.stderr or b"").decode("utf-8", errors="replace").strip()
+        raise RestoreError(f"psql falló con código {result.returncode}: {detail}")
+
+
+def restore_dump(settings: Any, target: str, dump: PurePosixPath) -> int:
+    """Restore ``dump`` (a path inside the Airflow container) into ``target``.
+
+    Returns the size in bytes of the SQL applied.
+    """
     password = etl_password(settings)
     listing = _run(list_argv(dump), "pg_restore -l")
     toc = filter_toc(listing.stdout)
-    env = {**os.environ, "PGPASSWORD": password}
-    _run(
-        restore_argv(dump, restore_conninfo(settings, target)),
-        "pg_restore",
-        input=toc,
-        env=env,
-    )
+    # mkstemp creates the file with mode 0600, readable only by its owner.
+    fd, name = tempfile.mkstemp(prefix=TEMP_SQL_PREFIX, suffix=".sql")
+    path = Path(name)
+    try:
+        with os.fdopen(fd, "wb") as sink:
+            size = generate_sql(dump, toc, sink)
+        print(f"SQL generado: {size} bytes")
+        with path.open("rb") as sql:
+            apply_sql(sql, restore_conninfo(settings, target), password)
+    finally:
+        path.unlink(missing_ok=True)
+    return size
 
 
 def compare_counts(expected: Mapping[str, int], restored: Mapping[str, int]) -> list[CountRow]:
