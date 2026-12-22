@@ -42,6 +42,9 @@ class Settings(BaseSettings):
     mongo_app_password: SecretStr | None = Field(
         default=None, validation_alias="MONGO_APP_PASSWORD"
     )
+    backup_reader_password: SecretStr | None = Field(
+        default=None, validation_alias="BACKUP_READER_PASSWORD"
+    )
 
     # Mock TMS API y fuentes externas.
     api_port: int = 8090
@@ -65,6 +68,10 @@ class Settings(BaseSettings):
     docs_dir: str = "docs"
     dbt_manifest: str = "dbt/target/manifest.json"
 
+    # Backups: dump destination outside git and read-only role connection.
+    backup_dir: str = "data/backups"
+    backup_pg_dsn: str = "postgresql://backup_reader@localhost:5432/nexora"
+
     def etl_conninfo(self) -> str:
         """Cadena de conexión de `etl_writer` con la contraseña del entorno."""
         return _with_password(self.pg_dsn, self.etl_writer_password)
@@ -72,6 +79,33 @@ class Settings(BaseSettings):
     def tms_conninfo(self) -> str:
         """Cadena de conexión de `tms_writer` con la contraseña del entorno."""
         return _with_password(self.tms_dsn, self.tms_writer_password)
+
+    def backup_conninfo(self, dbname: str) -> str:
+        """Return the `backup_reader` connection string for `dbname`, never with a password.
+
+        The password is dropped even when `backup_pg_dsn` carries one, so the
+        result is safe to place in a process argument list.
+        """
+        params = conninfo_to_dict(self.backup_pg_dsn)
+        params.pop("password", None)
+        params["dbname"] = dbname
+        return make_conninfo("", **params)
+
+    def backup_pgpassword(self) -> str:
+        """Return the `backup_reader` password for `PGPASSWORD`.
+
+        Uses `BACKUP_READER_PASSWORD` and falls back to the password embedded
+        in `backup_pg_dsn`. Raises `ValueError` when neither is set.
+        """
+        if self.backup_reader_password is not None:
+            return self.backup_reader_password.get_secret_value()
+        dsn_password = conninfo_to_dict(self.backup_pg_dsn).get("password")
+        if dsn_password:
+            return str(dsn_password)
+        raise ValueError(
+            "missing backup_reader password: set BACKUP_READER_PASSWORD "
+            "or include it in NEXORA_BACKUP_PG_DSN"
+        )
 
 
 @lru_cache
