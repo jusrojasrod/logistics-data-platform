@@ -262,11 +262,104 @@ Una alerta que afecta a lo publicado o al acceso se gestiona como incidente con 
 
 ## 6. Respaldos
 
-| Qué | Frecuencia | Retención |
+| Qué | Cómo | Frecuencia | Retención |
+|---|---|---|---|
+| Bases `nexora` (warehouse), `airflow` y `superset` | `pg_dump --format=custom` del DAG `dag_backup_postgres` | Semanal, domingo 01:00 (`0 1 * * 0`, zona de Airflow) | 30 días |
+| Definiciones de dashboards | Exportación versionada | En cada cambio | Indefinida (git) |
+
+Las consultas de esta sección usan las variables `PSQL` de §4 y `AIRFLOW` de §5.
+
+### 6.1 Respaldo semanal
+
+- `dag_backup_postgres` (sin catchup, una ejecución activa a la vez, un reintento a los 5 minutos) tiene dos tareas: `dump_databases` y `apply_retention`. Queda pausado al crearse.
+- `dump_databases` vuelca `airflow`, `nexora` y `superset` como `backup_reader` (§7.1), un rol de solo lectura miembro de `pg_read_all_data`. El DSN `NEXORA_BACKUP_PG_DSN` no lleva contraseña; `BACKUP_READER_PASSWORD` llega a `pg_dump` solo por `PGPASSWORD`.
+- Cada ejecución escribe una carpeta `data/backups/<YYYYMMDDTHHMMSSZ>/`, con la hora UTC de la ejecución en el nombre (no la fecha lógica). Dentro van `airflow.dump`, `nexora.dump`, `superset.dump` y dos manifiestos:
+  - `manifest.sha256`: una línea `<sha256>  <archivo>` por volcado, verificable con `sha256sum -c`.
+  - `manifest.jsonl`: una línea JSON por volcado con `file`, `database`, `size_bytes`, `sha256`, `created_ts`, `format`, `pg_dump_version` y `run_name`. La línea de `nexora` añade `row_counts`, el conteo de cada tabla de `core`, `marts` y `meta`, y `snapshot_ts`. Los conteos y el volcado de `nexora` salen de la misma instantánea.
+- La carpeta se escribe como `<nombre>.partial` y solo se renombra cuando los manifiestos están escritos y verificados. Si algo falla, la tarea borra la `.partial` y la ejecución queda fallida.
+- `apply_retention` borra las carpetas cuya fecha UTC del nombre tiene más de 30 días: las de 29 y 30 días se conservan y la de 31 se borra. La carpeta recién escrita nunca se borra. Las `.partial` huérfanas, por ejemplo las de un contenedor detenido a mitad de volcado, siguen la misma regla.
+- Los callbacks del DAG registran cada ejecución, con éxito o fallo, en `meta.pipeline_runs`.
+- `data/backups/` no está versionado. Airflow la ve montada en `/opt/airflow/backups` (`NEXORA_BACKUP_DIR`) y escribe con `uid 50000`.
+
+### 6.2 Preparación
+
+```bash
+make backup-dir
+make db-grants
+```
+
+- `make backup-dir` crea `data/backups` con dueño `50000:0` y modo `775`.
+- `make db-grants` crea de forma idempotente el rol `backup_reader`, con la contraseña de `BACKUP_READER_PASSWORD` en `.env`, y la base de prueba `nexora_restore_check`, cuyo dueño es `etl_writer` y a la que solo `etl_writer` puede conectarse. Sin `BACKUP_READER_PASSWORD`, falla.
+
+### 6.3 Respaldo manual y verificación
+
+```bash
+$AIRFLOW dags test dag_backup_postgres <fecha ISO>
+R=$(ls -1 data/backups | grep -E '^[0-9]{8}T[0-9]{6}Z$' | sort | tail -1)
+(cd data/backups/$R && sha256sum -c manifest.sha256)
+wc -l < data/backups/$R/manifest.jsonl
+```
+
+`sha256sum -c` debe imprimir `airflow.dump: OK`, `nexora.dump: OK` y `superset.dump: OK`, y `manifest.jsonl` debe tener 3 líneas. Para comprobar que la ejecución quedó registrada:
+
+```bash
+$PSQL -c "select dag_id, run_id, state, start_ts, end_ts from meta.pipeline_runs where dag_id = 'dag_backup_postgres' order by recorded_ts desc limit 1"
+```
+
+### 6.4 Restauración de prueba
+
+La restauración escribe en la base aparte `nexora_restore_check`, nunca en `nexora`:
+
+```bash
+mkdir -p data/restore-tmp
+PATH="$PWD/.venv/bin:$PATH" TMPDIR="$PWD/data/restore-tmp" bash scripts/restore_backup.py --target-db nexora_restore_check
+```
+
+- El script conecta como `etl_writer` con `NEXORA_PG_DSN` y `ETL_WRITER_PASSWORD`, del entorno o de `.env`.
+- `--target-db` tiene que terminar en `_restore_check`, no ser `nexora`, `airflow`, `superset`, `postgres`, `template0` ni `template1`, existir y ser de `etl_writer`. Si no, sale con código 2 sin leer nada.
+- Toma la carpeta completa más reciente de `--backup-dir`, que por defecto es `NEXORA_BACKUP_DIR` o `data/backups`, y verifica el SHA-256 y el tamaño de los tres volcados contra `manifest.sha256` y `manifest.jsonl`. Si algo no cuadra, sale con código 1 sin tocar ninguna base.
+- `pg_restore` y `psql` son los de la imagen de Airflow (versión 18) y se ejecutan con `docker exec` en el scheduler, así que la carpeta debe estar dentro del destino montado (`data/backups`).
+- `pg_restore` 18 convierte `nexora.dump` en SQL sin conectar a ninguna base, con `--clean --if-exists --no-owner --no-privileges` y sin la extensión `pg_stat_statements`, que no forma parte de los datos y que `etl_writer` no puede crear.
+- Del SQL se quita la línea `SET transaction_timeout = 0;`, que `pg_restore` 18 siempre escribe y que el servidor, PostgreSQL 16, no admite. Si aparece más de una vez, o si `pg_restore` falla, el script sale con código 1 sin aplicar nada. El resto del SQL no cambia.
+- `psql` aplica el SQL en una sola transacción con `ON_ERROR_STOP=1`: cualquier error deshace la restauración entera y sale con código 1.
+- Al terminar compara el conteo de cada tabla restaurada con `row_counts` del manifiesto e imprime `tabla | origen (volcado) | restaurado`. También cuenta `nexora` antes y después para comprobar que no cambió. Sale con 0 solo si todo cuadra.
+- La contraseña de `etl_writer` llega a `psql` solo por `PGPASSWORD` y nunca aparece en la línea de comandos.
+
+El SQL generado se guarda en un archivo temporal, con permisos `0600`, que se borra al terminar pase lo que pase. Ocupa unas once veces más que `nexora.dump` (§6.6), así que hace falta ese espacio libre en disco. `TMPDIR` apunta a una carpeta en disco porque `/tmp` puede estar en memoria. `data/restore-tmp` no está versionado y se puede borrar al terminar.
+
+`--clean --if-exists` hace la restauración repetible, tanto si `nexora_restore_check` está vacía como si ya tiene una restauración anterior. Si la restauración no cuadra, el respaldo de esa carpeta se considera inválido: se repite el respaldo (§6.3) y se vuelve a restaurar.
+
+### 6.5 Prueba de alteración
+
+Una copia del último respaldo con un byte cambiado tiene que rechazarse antes de tocar ninguna base:
+
+```bash
+T=$(mktemp -d)
+cp -r data/backups/$R "$T/"
+printf '\x00' | dd of="$T/$R/nexora.dump" bs=1 seek=4096 conv=notrunc status=none
+PATH="$PWD/.venv/bin:$PATH" bash scripts/restore_backup.py --target-db nexora_restore_check --backup-dir "$T"; echo "exit=$?"
+rm -rf "$T"
+```
+
+Resultado esperado: `exit=1`, con `nexora.dump: sha256 no coincide con manifest.jsonl` y `nexora.dump: sha256 no coincide con manifest.sha256`. La copia queda fuera del destino montado, pero la verificación de SHA-256 la rechaza antes de llegar a ese paso.
+
+### 6.6 Tamaños y duraciones medidos
+
+Medidos el 2026-12-22 (UTC) en el entorno local:
+
+| Medida | Valor | Artefacto |
 |---|---|---|
-| `pg_dump` del warehouse | Semanal | 30 días |
-| Metadatos de Superset | Semanal | 30 días |
-| Definiciones de dashboards | En cada cambio | Indefinida (git) |
+| `nexora.dump` | 103472837 B | Respaldo `20261222T015905Z`, ejecución `manual__2026-12-22T01:59:02.094810+00:00` de `dag_backup_postgres` (`manifest.jsonl`) |
+| `airflow.dump` | 203937 B | Idem |
+| `superset.dump` | 206040 B | Idem |
+| Carpeta del respaldo, con manifiestos | 103884993 B | Idem (`du -sb`) |
+| Duración de la ejecución completa | 14,6 s, de los cuales unos 10,3 s fueron el volcado de `nexora` | Idem (log de Airflow) |
+| SQL generado por la restauración | 1132332796 B | `scripts/restore_backup.py --target-db nexora_restore_check` sobre `20261222T015905Z` |
+| Duración de la restauración, de extremo a extremo | 25,09 s, con la verificación de SHA-256 y los conteos | Idem |
+| Tamaño de `nexora_restore_check` restaurada | 1287721443 B (1228 MB) | Idem (`pg_database_size`) |
+| Tablas comparadas | 37 tablas de `core`, `marts` y `meta`, con conteos iguales al manifiesto | Idem |
+
+Son mediciones de una sola ejecución con los datos sintéticos locales; cambian con el volumen de datos.
 
 ## 7. Seguridad operativa
 
@@ -279,7 +372,7 @@ Una alerta que afecta a lo publicado o al acceso se gestiona como incidente con 
 
 ### 7.1 Rotación de contraseñas locales de los roles
 
-Las contraseñas de `airflow`, `superset`, `etl_writer`, `bi_reader`, `dq_runner` y `tms_writer` salen de `<ROL>_PASSWORD` en `.env` y se aplican solo al crear el volumen de PostgreSQL. Cambiar `.env` con el volumen ya creado no cambia la contraseña en la base. El valor va dentro de URLs de conexión: sin `@`, `:` ni `/`.
+Las contraseñas de `airflow`, `superset`, `etl_writer`, `bi_reader`, `dq_runner` y `tms_writer` salen de `<ROL>_PASSWORD` en `.env` y se aplican solo al crear el volumen de PostgreSQL. La de `backup_reader` sale de `BACKUP_READER_PASSWORD` y se aplica al crear el rol, con el volumen nuevo o con el primer `make db-grants` (§6.2). Cambiar `.env` con el rol ya creado no cambia la contraseña en la base. El valor va dentro de URLs de conexión: sin `@`, `:` ni `/`.
 
 **Opción A, con borrado de datos.** Editar `.env` y recrear el volumen. `make reset` borra el warehouse y los metadatos de Airflow y Superset:
 
@@ -309,6 +402,7 @@ make up
 | `bi_reader` | `make import-superset`, que fija la contraseña de la conexión de Superset desde `.env` |
 | `tms_writer` | Nada más: el publicador lee `TMS_WRITER_PASSWORD` del entorno o de `.env` en cada ejecución |
 | `dq_runner` | Nada más: ningún servicio del stack se conecta hoy con este rol |
+| `backup_reader` | `make up`, que recrea los contenedores de Airflow con la nueva `BACKUP_READER_PASSWORD`; después, un respaldo manual (§6.3) confirma el acceso |
 
 ### 7.2 Acceso a la UI y la API de Airflow
 
