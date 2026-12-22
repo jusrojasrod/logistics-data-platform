@@ -5,7 +5,7 @@ SCALE ?= demo
 
 .DEFAULT_GOAL := help
 
-.PHONY: help up up-bi up-streaming api down reset ps logs archive-dir db-grants lint format test test-integration dbt-parse dbt-build data export-superset import-superset clean
+.PHONY: help up up-bi up-streaming api down reset ps logs archive-dir backup-dir db-grants lint format test test-integration dbt-parse dbt-build data export-superset import-superset clean
 
 help: ## Muestra esta ayuda
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}'
@@ -59,7 +59,11 @@ archive-dir: ## Crea data/archive con dueño 50000:0 y modo 775 (Airflow escribe
 	mkdir -p data/archive
 	docker run --rm --user 0:0 -v "$(CURDIR)/data/archive:/archive" postgres:16.4-alpine sh -c 'chown 50000:0 /archive && chmod 775 /archive'
 
-db-grants: ## Otorga a etl_writer SELECT sobre core, marts y las tablas de meta y crea el esquema archive_restore (idempotente)
+backup-dir: ## Crea data/backups con dueño 50000:0 y modo 775 (Airflow escribe ahí los respaldos)
+	mkdir -p data/backups
+	docker run --rm --user 0:0 -v "$(CURDIR)/data/backups:/backups" postgres:16.4-alpine sh -c 'chown 50000:0 /backups && chmod 775 /backups'
+
+db-grants: ## Otorga a etl_writer SELECT sobre core, marts y meta, crea archive_restore, el rol backup_reader y la base nexora_restore_check (idempotente)
 	docker exec -i nexora-postgres psql -U nexora -d nexora -v ON_ERROR_STOP=1 < infra/postgres/init/05_grants.sql
 
 data: ## Genera datos sintéticos en data/<SCALE>: make data SCALE=demo|local|benchmark
