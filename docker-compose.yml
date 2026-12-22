@@ -29,6 +29,11 @@ x-airflow-common: &airflow-common
     NEXORA_ARCHIVE_DIR: /opt/airflow/archive
     NEXORA_DOCS_DIR: /opt/airflow/docs
     NEXORA_DBT_MANIFEST: /opt/airflow/dbt/target/manifest.json
+    # Respaldos: destino montado fuera de git y DSN de backup_reader sin
+    # contraseña; pg_dump la recibe solo por PGPASSWORD.
+    NEXORA_BACKUP_DIR: /opt/airflow/backups
+    NEXORA_BACKUP_PG_DSN: postgresql://backup_reader@postgres:5432/nexora
+    BACKUP_READER_PASSWORD: ${BACKUP_READER_PASSWORD:-backup_reader_dev}
   volumes:
     - ./airflow/dags:/opt/airflow/dags
     - ./airflow/plugins:/opt/airflow/plugins
@@ -36,6 +41,7 @@ x-airflow-common: &airflow-common
     - ./src:/opt/airflow/src
     - ./data:/opt/airflow/data:ro
     - ./data/archive:/opt/airflow/archive:rw
+    - ./data/backups:/opt/airflow/backups:rw
     - ./docs:/opt/airflow/docs:ro
     - airflow-logs:/opt/airflow/logs
     - airflow-auth:/opt/airflow/auth
@@ -62,6 +68,7 @@ services:
       BI_READER_PASSWORD: ${BI_READER_PASSWORD:-bi_reader_dev}
       DQ_RUNNER_PASSWORD: ${DQ_RUNNER_PASSWORD:-dq_runner_dev}
       TMS_WRITER_PASSWORD: ${TMS_WRITER_PASSWORD:-tms_writer_dev}
+      BACKUP_READER_PASSWORD: ${BACKUP_READER_PASSWORD:-backup_reader_dev}
     command:
       - postgres
       - -c

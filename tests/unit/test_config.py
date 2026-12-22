@@ -25,6 +25,9 @@ ENV_VARS = (
     "NEXORA_ARCHIVE_DIR",
     "NEXORA_DOCS_DIR",
     "NEXORA_DBT_MANIFEST",
+    "NEXORA_BACKUP_DIR",
+    "NEXORA_BACKUP_PG_DSN",
+    "BACKUP_READER_PASSWORD",
 )
 
 
@@ -154,3 +157,64 @@ def test_governance_paths_from_env(clean_env: pytest.MonkeyPatch) -> None:
     assert s.archive_dir == "/opt/airflow/archive"
     assert s.docs_dir == "/opt/airflow/docs"
     assert s.dbt_manifest == "/opt/airflow/dbt/target/manifest.json"
+
+
+def test_backup_defaults(clean_env: pytest.MonkeyPatch) -> None:
+    s = build_settings()
+    assert s.backup_dir == "data/backups"
+    info = conninfo_to_dict(s.backup_pg_dsn)
+    assert info["user"] == "backup_reader"
+    assert info["dbname"] == "nexora"
+    assert "password" not in info
+    assert s.backup_reader_password is None
+
+
+def test_backup_fields_from_env(clean_env: pytest.MonkeyPatch) -> None:
+    clean_env.setenv("NEXORA_BACKUP_DIR", "/opt/airflow/backups")
+    clean_env.setenv("NEXORA_BACKUP_PG_DSN", "postgresql://backup_reader@postgres:5432/nexora")
+    clean_env.setenv("BACKUP_READER_PASSWORD", "from-env-backup")
+    s = build_settings()
+    assert s.backup_dir == "/opt/airflow/backups"
+    assert s.backup_pg_dsn == "postgresql://backup_reader@postgres:5432/nexora"
+    assert s.backup_reader_password is not None
+    assert s.backup_reader_password.get_secret_value() == "from-env-backup"
+    assert "from-env-backup" not in repr(s)
+
+
+@pytest.mark.parametrize("dbname", ["airflow", "nexora", "superset"])
+def test_backup_conninfo_sets_dbname(clean_env: pytest.MonkeyPatch, dbname: str) -> None:
+    clean_env.setenv("NEXORA_BACKUP_PG_DSN", "postgresql://backup_reader@postgres:5432/nexora")
+    clean_env.setenv("BACKUP_READER_PASSWORD", "from-env-backup")
+    conninfo = build_settings().backup_conninfo(dbname)
+    info = conninfo_to_dict(conninfo)
+    assert info["dbname"] == dbname
+    assert info["user"] == "backup_reader"
+    assert info["host"] == "postgres"
+    assert info["port"] == "5432"
+    assert "password" not in info
+    assert "from-env-backup" not in conninfo
+
+
+def test_backup_conninfo_drops_dsn_password(clean_env: pytest.MonkeyPatch) -> None:
+    clean_env.setenv("NEXORA_BACKUP_PG_DSN", "postgresql://backup_reader:in-dsn@db:5432/nexora")
+    conninfo = build_settings().backup_conninfo("superset")
+    info = conninfo_to_dict(conninfo)
+    assert "password" not in info
+    assert "in-dsn" not in conninfo
+    assert info["dbname"] == "superset"
+
+
+def test_backup_pgpassword_prefers_env(clean_env: pytest.MonkeyPatch) -> None:
+    clean_env.setenv("NEXORA_BACKUP_PG_DSN", "postgresql://backup_reader:in-dsn@db:5432/nexora")
+    clean_env.setenv("BACKUP_READER_PASSWORD", "from-env-backup")
+    assert build_settings().backup_pgpassword() == "from-env-backup"
+
+
+def test_backup_pgpassword_falls_back_to_dsn(clean_env: pytest.MonkeyPatch) -> None:
+    clean_env.setenv("NEXORA_BACKUP_PG_DSN", "postgresql://backup_reader:in-dsn@db:5432/nexora")
+    assert build_settings().backup_pgpassword() == "in-dsn"
+
+
+def test_backup_pgpassword_missing_raises(clean_env: pytest.MonkeyPatch) -> None:
+    with pytest.raises(ValueError, match="BACKUP_READER_PASSWORD"):
+        build_settings().backup_pgpassword()

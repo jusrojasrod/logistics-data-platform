@@ -145,7 +145,7 @@ Los detalles y alternativas están en [`adr/`](adr/).
 
 ## 7. Seguridad
 
-Roles de base de datos separados, creados por `infra/postgres/init/02_roles.sql`:
+Roles de base de datos separados, creados por `infra/postgres/init/02_roles.sql`, salvo `backup_reader`, que crea `infra/postgres/init/05_grants.sql` (también con `make db-grants`):
 
 | Rol | Uso | Permisos |
 |---|---|---|
@@ -153,12 +153,13 @@ Roles de base de datos separados, creados por `infra/postgres/init/02_roles.sql`
 | `etl_writer` | Conectores batch y DAGs de Airflow | `USAGE` y `CREATE` en `raw`, `stg`, `quarantine`, `core`, `marts` y `meta`; en `tms`, solo `USAGE` y `SELECT` sobre las tablas que crea `tms_writer` (privilegios por defecto) |
 | `bi_reader` | Conexión de Superset | `USAGE` en `core`, `marts` y `meta`, y `SELECT` sobre las tablas que crea `etl_writer` en esos esquemas |
 | `dq_runner` | Reglas de calidad | `USAGE` en `raw`, `stg`, `quarantine`, `core`, `marts` y `meta`; `SELECT` sobre las tablas de `core`, `marts` y `meta` existentes al inicializar y sobre las que crea `etl_writer`; `INSERT` sobre las tablas de `meta` existentes al inicializar |
+| `backup_reader` | Respaldos con `pg_dump` (`dag_backup_postgres`) | Miembro de `pg_read_all_data`: puede leer todas las tablas, vistas y secuencias de cualquier base del clúster a la que pueda conectarse; el respaldo solo vuelca `nexora`, `airflow` y `superset`. Sin escritura, sin `CREATEDB` y sin superusuario; `nexora_restore_check`, la base de prueba de restauración, que es de `etl_writer`, queda fuera de su alcance porque `REVOKE CONNECT ... FROM PUBLIC` le quita el `CONNECT` ([`07_runbook.md`](07_runbook.md) §6) |
 | `airflow` | Metadatos de Airflow | Dueño de la base `airflow` |
 | `superset` | Metadatos de Superset | Dueño de la base `superset` |
 
 Otras medidas:
 
-- Las contraseñas de los seis roles se leen de variables de entorno (`<ROL>_PASSWORD`, en `.env`) al crear el volumen de PostgreSQL; si falta alguna, la inicialización falla. `infra/postgres/init` y `src` no contienen contraseñas; `docker-compose.yml` y `.env.example` traen valores de desarrollo (`<rol>_dev`) que se sustituyen en `.env`. La rotación está en [`07_runbook.md`](07_runbook.md) §7.
+- Las contraseñas de los seis roles se leen de variables de entorno (`<ROL>_PASSWORD`, en `.env`) al crear el volumen de PostgreSQL; si falta alguna, la inicialización falla. La de `backup_reader` se lee de `BACKUP_READER_PASSWORD` al crear el rol, con la misma comprobación. `infra/postgres/init` y `src` no contienen contraseñas; `docker-compose.yml` y `.env.example` traen valores de desarrollo (`<rol>_dev`) que se sustituyen en `.env`. La rotación está en [`07_runbook.md`](07_runbook.md) §7.
 - Superset con RLS por región y por carrier.
 - Sin puertos públicos: túnel saliente y autenticación por correo.
 - Secretos por entorno, nunca en el repositorio.
