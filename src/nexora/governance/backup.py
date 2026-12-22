@@ -129,7 +129,7 @@ def apply_retention(root: Path, now: datetime | None = None, keep: str | None = 
     removed: list[str] = []
     for path in expired_runs(root, current, keep=keep):
         shutil.rmtree(path)
-        LOGGER.info("Removed expired backup run %s", path.name)
+        LOGGER.info("Respaldo vencido %s borrado", path.name)
         removed.append(path.name)
     return removed
 
