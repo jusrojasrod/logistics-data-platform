@@ -227,7 +227,7 @@ def _source_key(item: Any, natural_key: str) -> str:
 def _drift_fields(
     entries: Iterable[Mapping[str, Any]],
 ) -> dict[tuple[str, str, int, str], tuple[str, ...]]:
-    """Campos con drift indexados por la clave de cuatro partes de D4."""
+    """Campos con drift indexados por la clave (run_id, endpoint, page, source_key)."""
     grouped: dict[tuple[str, str, int, str], set[str]] = {}
     for entry in entries:
         key = (
