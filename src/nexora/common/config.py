@@ -103,8 +103,8 @@ class Settings(BaseSettings):
         if dsn_password:
             return str(dsn_password)
         raise ValueError(
-            "missing backup_reader password: set BACKUP_READER_PASSWORD "
-            "or include it in NEXORA_BACKUP_PG_DSN"
+            "falta la contraseña de backup_reader: define BACKUP_READER_PASSWORD "
+            "o inclúyela en NEXORA_BACKUP_PG_DSN"
         )
 
 

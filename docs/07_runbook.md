@@ -269,6 +269,8 @@ Una alerta que afecta a lo publicado o al acceso se gestiona como incidente con 
 
 Las consultas de esta sección usan las variables `PSQL` de §4 y `AIRFLOW` de §5.
 
+Los bloques que llaman a `$PSQL` o `$AIRFLOW` dependen de la división de palabras de bash. En zsh no funcionan tal cual (`command not found`): ejecútalos con `bash -c '…'`, definiendo las variables dentro, o activa antes `setopt sh_word_split`.
+
 ### 6.1 Respaldo semanal
 
 - `dag_backup_postgres` (sin catchup, una ejecución activa a la vez, un reintento a los 5 minutos) tiene dos tareas: `dump_databases` y `apply_retention`. Queda pausado al crearse.
@@ -353,11 +355,12 @@ Medidos el 2026-12-22 (UTC) en el entorno local:
 | `airflow.dump` | 203937 B | Idem |
 | `superset.dump` | 206040 B | Idem |
 | Carpeta del respaldo, con manifiestos | 103884993 B | Idem (`du -sb`) |
-| Duración de la ejecución completa | 14,6 s, de los cuales unos 10,3 s fueron el volcado de `nexora` | Idem (log de Airflow) |
+| Duración de la ejecución completa | 14,6 s | `start_ts` → `end_ts` de esa ejecución en `meta.pipeline_runs` |
+| Volcado de `nexora` | 11 s, con resolución de un segundo | `snapshot_ts` → `created_ts` de `nexora` en `manifest.jsonl` del respaldo `20261222T015905Z` |
 | SQL generado por la restauración | 1132332796 B | `scripts/restore_backup.py --target-db nexora_restore_check` sobre `20261222T015905Z` |
-| Duración de la restauración, de extremo a extremo | 25,09 s, con la verificación de SHA-256 y los conteos | Idem |
-| Tamaño de `nexora_restore_check` restaurada | 1287721443 B (1228 MB) | Idem (`pg_database_size`) |
-| Tablas comparadas | 37 tablas de `core`, `marts` y `meta`, con conteos iguales al manifiesto | Idem |
+| Duración de la restauración, de extremo a extremo | 25,09 s, con la verificación de SHA-256 y los conteos | Idem, medida puntual de esa ejecución del script; no queda un artefacto persistente |
+| Tamaño de `nexora_restore_check` restaurada | 1287721443 B (1228 MB) | `pg_database_size` justo después de esa restauración; medida puntual, sin artefacto persistente (cambia con cada restauración) |
+| Tablas comparadas | 37 tablas de `core`, `marts` y `meta`, con conteos iguales al manifiesto | Esa ejecución de `scripts/restore_backup.py`, contra `row_counts` de `manifest.jsonl` |
 
 Son mediciones de una sola ejecución con los datos sintéticos locales; cambian con el volumen de datos.
 
