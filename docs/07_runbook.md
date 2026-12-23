@@ -371,7 +371,7 @@ Son mediciones de una sola ejecución con los datos sintéticos locales; cambian
 
 - SSH con llave; contraseña deshabilitada.
 - Cortafuegos cerrado salvo SSH desde IP conocida.
-- Sin puertos públicos: el acceso a BI va por túnel con autenticación.
+- Sin puertos públicos: el acceso a BI va por Tailscale con HTTPS, solo desde los dispositivos autorizados de la tailnet.
 - Rotación de secretos documentada y ejecutada al menos cada trimestre.
 - El token Bearer de la API, su rotación y el usuario de aplicación de MongoDB están en [`05_governance_policy.md`](05_governance_policy.md) §10.
 - `.env` con permisos restringidos y fuera de git.

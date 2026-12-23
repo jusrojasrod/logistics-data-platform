@@ -188,7 +188,7 @@ Count as of 2026-11-23 on the repository, with `find`, `ls`, `dbt ls --resource-
 
 - Commercial and governance marts, financial KPIs and carrier scorecard.
 - Quality (DQ Score) and freshness baseline, and query benchmark.
-- Commercial and governance dashboards, roles and RLS in Superset, access through Cloudflare Tunnel and Access, and the Power BI documentation annex.
+- Commercial and governance dashboards, roles and RLS in Superset, private access through Tailscale and the Power BI documentation annex.
 - Data governance: catalog and lineage in `meta`, PII classification and masking, retention by layer and access matrix.
 - Deployment on Oracle Cloud, CD, backups and observability.
 - Extension: GPS telemetry streaming with Redpanda and an ETA prediction model.
@@ -213,7 +213,7 @@ docs/          context, KPI catalog, dictionary, architecture, governance, runbo
 dbt/           staging, quarantine, core and marts models; tests
 src/nexora/    synthetic generator, ingestion connectors and configuration
 airflow/       DAGs and plugins
-infra/         Postgres initialization, images, Superset, tunnel
+infra/         Postgres initialization, images, Superset, Oracle Cloud deployment
 dashboards/    versioned Superset definitions
 benchmarks/    queries and measured results
 tests/         unit and integration

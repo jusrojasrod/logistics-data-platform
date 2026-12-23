@@ -188,7 +188,7 @@ Conteo del 2026-11-23 sobre el repositorio, con `find`, `ls`, `dbt ls --resource
 
 - Marts comerciales y de gobierno, KPIs financieros y scorecard de carriers.
 - Línea base de calidad (DQ Score) y de frescura, y benchmark de consultas.
-- Dashboards comercial y de gobierno, roles y RLS en Superset, acceso con Cloudflare Tunnel y Access, y el anexo documental de Power BI.
+- Dashboards comercial y de gobierno, roles y RLS en Superset, acceso privado por Tailscale y el anexo documental de Power BI.
 - Gobierno de datos: catálogo y linaje en `meta`, clasificación y enmascaramiento de PII, retención por capas y matriz de accesos.
 - Despliegue en Oracle Cloud, CD, respaldos y observabilidad.
 - Extensión: streaming de telemetría GPS con Redpanda y modelo de predicción de ETA.
@@ -213,7 +213,7 @@ docs/          contexto, catálogo de KPIs, diccionario, arquitectura, gobierno,
 dbt/           modelos staging, cuarentena, core y marts; tests
 src/nexora/    generador sintético, conectores de ingesta y configuración
 airflow/       DAGs y plugins
-infra/         inicialización de Postgres, imágenes, Superset, túnel
+infra/         inicialización de Postgres, imágenes, Superset, despliegue en Oracle Cloud
 dashboards/    definiciones versionadas de Superset
 benchmarks/    consultas y resultados medidos
 tests/         unitarios e integración

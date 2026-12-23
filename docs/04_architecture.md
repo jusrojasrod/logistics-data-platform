@@ -30,7 +30,7 @@
 ┌────────────────────────────────────────────────────────────────────────────┐
 │ CONSUMO                                                                    │
 │  Apache Superset (datasets, dashboards, RLS)                               │
-│  Cloudflare Tunnel + Access (sin puertos abiertos)                         │
+│  Tailscale (acceso privado por HTTPS, sin puertos públicos)                │
 └────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -112,7 +112,7 @@ El detalle de `tms`, de las tres vías de llegada a `raw` y de las tablas de `me
 | PostgreSQL | OLTP simulado, warehouse y metadatos de BI, con `meta.api_runs` y `meta.datasets` | `infra/postgres/` |
 | MongoDB | Payloads JSON crudos (`raw.api_payloads`), drift (`meta.api_schema_drift`) y telemetría | `docker-compose.yml`, `infra/mongo/init/` |
 | Superset | Dashboards, SQL Lab, RLS | `infra/superset/`, `dashboards/superset/` |
-| Cloudflare Tunnel | Exposición sin puertos abiertos | `infra/cloudflared/` |
+| Tailscale | Acceso privado por HTTPS desde los dispositivos autorizados de la tailnet, sin puertos públicos | `infra/oracle/` |
 
 ## 5. Decisiones de modelamiento
 
@@ -141,7 +141,7 @@ Los detalles y alternativas están en [`adr/`](adr/).
 | Local | Desarrollo e iteración | Postgres, Mongo, Airflow |
 | BI | Dashboards | + Superset, Redis |
 | Streaming | Extensión | + Redpanda |
-| Producción | Demo protegida | Instancia gratuita con límites de memoria |
+| Producción | Operación continua con acceso privado | Instancia gratuita de Oracle Cloud con límites de memoria y acceso por Tailscale |
 
 ## 7. Seguridad
 
@@ -161,6 +161,6 @@ Otras medidas:
 
 - Las contraseñas de los seis roles se leen de variables de entorno (`<ROL>_PASSWORD`, en `.env`) al crear el volumen de PostgreSQL; si falta alguna, la inicialización falla. La de `backup_reader` se lee de `BACKUP_READER_PASSWORD` al crear el rol, con la misma comprobación. `infra/postgres/init` y `src` no contienen contraseñas; `docker-compose.yml` y `.env.example` traen valores de desarrollo (`<rol>_dev`) que se sustituyen en `.env`. La rotación está en [`07_runbook.md`](07_runbook.md) §7.
 - Superset con RLS por región y por carrier.
-- Sin puertos públicos: túnel saliente y autenticación por correo.
+- Sin puertos públicos: acceso privado por Tailscale con HTTPS, solo desde los dispositivos autorizados de la tailnet.
 - Secretos por entorno, nunca en el repositorio.
 - Datos exclusivamente sintéticos.

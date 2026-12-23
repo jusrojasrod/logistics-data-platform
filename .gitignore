@@ -45,4 +45,3 @@ Thumbs.db
 # Secretos locales
 *.pem
 *.key
-cloudflared/*.json
