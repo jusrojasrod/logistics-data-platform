@@ -201,7 +201,7 @@ AIRFLOW="docker exec nexora-airflow-scheduler airflow"
 - Una partición es un mes UTC de `ingested_at` (`YYYY-MM`). Sin parámetro, el DAG exporta las particiones frías que aún no tienen `manifest.json`.
 - Cada partición queda en `data/archive/<YYYY-MM>/` con un `<tabla>.parquet` por tabla de `raw` y un `manifest.json` con, por tabla, el conteo de filas, `source_row_count`, el SHA-256 del Parquet y las columnas con su tipo de PostgreSQL. `jsonb` se exporta como texto.
 - El conteo se comprueba antes y después de exportar: filas contadas en la fuente, filas escritas y filas leídas del Parquet deben coincidir. El archivo solo lee `raw`: no borra ni modifica filas.
-- `data/archive/` no está versionado. Airflow escribe con `uid 50000`; si la carpeta no existe o tiene otro dueño, `make archive-dir` la crea con dueño `50000:0` y modo `775`.
+- `data/archive/` no está versionado. Airflow escribe con el uid de `AIRFLOW_UID` en `.env`, que debe ser la salida de `id -u` (tu usuario; 50000 es solo el predeterminado de la imagen). Si la carpeta no existe o tiene otro dueño, `make archive-dir` la crea con dueño `AIRFLOW_UID:0` y modo `775`.
 
 Archivo manual de una partición concreta:
 
@@ -279,9 +279,10 @@ Los bloques que llaman a `$PSQL` o `$AIRFLOW` dependen de la división de palabr
   - `manifest.sha256`: una línea `<sha256>  <archivo>` por volcado, verificable con `sha256sum -c`.
   - `manifest.jsonl`: una línea JSON por volcado con `file`, `database`, `size_bytes`, `sha256`, `created_ts`, `format`, `pg_dump_version` y `run_name`. La línea de `nexora` añade `row_counts`, el conteo de cada tabla de `core`, `marts` y `meta`, y `snapshot_ts`. Los conteos y el volcado de `nexora` salen de la misma instantánea.
 - La carpeta se escribe como `<nombre>.partial` y solo se renombra cuando los manifiestos están escritos y verificados. Si algo falla, la tarea borra la `.partial` y la ejecución queda fallida.
+- Permisos: cada carpeta de respaldo queda en `0700` y cada volcado y manifiesto en `0600`, fijados con `chmod` explícito antes de verificar, sea cual sea la umask. Solo el dueño (`AIRFLOW_UID`) puede leerlos. Si un `chmod` falla, la ejecución falla y borra la `.partial`.
 - `apply_retention` borra las carpetas cuya fecha UTC del nombre tiene más de 30 días: las de 29 y 30 días se conservan y la de 31 se borra. La carpeta recién escrita nunca se borra. Las `.partial` huérfanas, por ejemplo las de un contenedor detenido a mitad de volcado, siguen la misma regla.
 - Los callbacks del DAG registran cada ejecución, con éxito o fallo, en `meta.pipeline_runs`.
-- `data/backups/` no está versionado. Airflow la ve montada en `/opt/airflow/backups` (`NEXORA_BACKUP_DIR`) y escribe con `uid 50000`.
+- `data/backups/` no está versionado. Airflow la ve montada en `/opt/airflow/backups` (`NEXORA_BACKUP_DIR`) y escribe con el uid de `AIRFLOW_UID`. Con `AIRFLOW_UID` = `id -u`, tu usuario verifica (`sha256sum -c`) y restaura los respaldos sin `sudo`.
 
 ### 6.2 Preparación
 
@@ -290,7 +291,9 @@ make backup-dir
 make db-grants
 ```
 
-- `make backup-dir` crea `data/backups` con dueño `50000:0` y modo `775`.
+- `AIRFLOW_UID` en `.env` debe ser la salida de `id -u`. `make backup-dir` y `make archive-dir` lo toman del entorno o, si no, de `.env` (50000 si no hay ninguno).
+- `make backup-dir` crea `data/backups` con dueño `AIRFLOW_UID:0` y modo `700`.
+- Si cambias `AIRFLOW_UID` en un entorno ya levantado, las carpetas y los respaldos existentes siguen siendo del uid anterior: hay que cambiar su dueño con `sudo chown -R <uid>:0 data/archive data/backups` y recrear el volumen de logs de Airflow (`nexora_airflow-logs`) con los contenedores de Airflow parados.
 - `make db-grants` crea de forma idempotente el rol `backup_reader`, con la contraseña de `BACKUP_READER_PASSWORD` en `.env`, y la base de prueba `nexora_restore_check`, cuyo dueño es `etl_writer` y a la que solo `etl_writer` puede conectarse. Sin `BACKUP_READER_PASSWORD`, falla.
 
 ### 6.3 Respaldo manual y verificación

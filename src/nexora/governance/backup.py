@@ -24,6 +24,13 @@ same transaction, so they describe exactly the content of the dump.
 Every run folder holds one ``<database>.dump`` per database and two manifests:
 ``manifest.sha256`` (``sha256sum`` format, verifiable with ``sha256sum -c``) and
 ``manifest.jsonl`` (one JSON line per dump with its metadata).
+
+Backups hold every row of the platform, so a run folder is readable only by its
+owner: the ``.partial`` folder gets mode :data:`RUN_DIR_MODE` (0700) and every
+dump and manifest gets :data:`RUN_FILE_MODE` (0600) before the manifests are
+verified. The modes are set with an explicit ``chmod``, independent of the
+process umask, and survive the final rename. If a ``chmod`` fails the run fails
+and its ``.partial`` folder is deleted.
 """
 
 from __future__ import annotations
@@ -61,6 +68,8 @@ MANIFEST_SHA256: str = "manifest.sha256"
 MANIFEST_JSONL: str = "manifest.jsonl"
 PG_DUMP: str = "pg_dump"
 CONNECT_TIMEOUT_SECONDS: int = 10
+RUN_DIR_MODE: int = 0o700
+RUN_FILE_MODE: int = 0o600
 
 COUNTED_TABLES_SQL: str = (
     "select n.nspname, c.relname from pg_class c "
@@ -276,6 +285,11 @@ def manifest_entry(
     return entry
 
 
+def restrict_mode(path: Path, mode: int) -> None:
+    """Set ``mode`` on ``path`` with an explicit ``chmod``, ignoring the umask."""
+    os.chmod(path, mode)
+
+
 def write_manifests(folder: Path, entries: Sequence[Mapping[str, Any]]) -> None:
     """Write ``manifest.sha256`` (sorted by file name) and ``manifest.jsonl``."""
     ordered = sorted(entries, key=lambda entry: str(entry["file"]))
@@ -343,7 +357,9 @@ def run_backup(root: Path, now: datetime | None = None, settings: Settings | Non
     """Dump every database of :data:`DATABASES` into a new run folder under ``root``.
 
     The folder is written as ``<name>.partial`` and renamed to ``<name>`` only
-    after the manifests are written and verified; on any error the ``.partial``
+    after the manifests are written and verified. The folder is left in
+    :data:`RUN_DIR_MODE` and every dump and manifest in :data:`RUN_FILE_MODE`
+    before the verification; on any error the ``.partial``
     folder is deleted and the error is raised again. ``root`` must exist.
     Returns the path of the completed run folder.
     """
@@ -359,6 +375,7 @@ def run_backup(root: Path, now: datetime | None = None, settings: Settings | Non
         raise FileExistsError(f"la carpeta de respaldo {final} ya existe")
     partial.mkdir()
     try:
+        restrict_mode(partial, RUN_DIR_MODE)
         version = pg_dump_version()
         entries: list[dict[str, Any]] = []
         for database in DATABASES:
@@ -366,11 +383,15 @@ def run_backup(root: Path, now: datetime | None = None, settings: Settings | Non
             if database == SNAPSHOT_DATABASE:
                 with exported_snapshot(settings, database) as snapshot:
                     dump_database(settings, database, target, snapshot=snapshot.snapshot_id)
+                restrict_mode(target, RUN_FILE_MODE)
                 entries.append(manifest_entry(target, database, name, version, snapshot))
             else:
                 dump_database(settings, database, target)
+                restrict_mode(target, RUN_FILE_MODE)
                 entries.append(manifest_entry(target, database, name, version))
         write_manifests(partial, entries)
+        for manifest in (MANIFEST_SHA256, MANIFEST_JSONL):
+            restrict_mode(partial / manifest, RUN_FILE_MODE)
         problems = verify_manifest(partial)
         if problems:
             raise RuntimeError("manifiesto inconsistente: " + "; ".join(problems))

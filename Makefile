@@ -2,6 +2,9 @@ SHELL := /bin/bash
 COMPOSE := docker compose
 DBT ?= dbt
 SCALE ?= demo
+# Uid con el que escribe Airflow: el del entorno, si no el de .env (sin include, que
+# interpretaría mal los secretos con $ o #) y, si no hay ninguno, 50000.
+AIRFLOW_UID ?= $(or $(shell grep -m1 '^AIRFLOW_UID=' .env 2>/dev/null | cut -d= -f2),50000)
 
 .DEFAULT_GOAL := help
 
@@ -55,13 +58,13 @@ dbt-parse: ## Valida el proyecto dbt
 dbt-build: ## Construye y prueba los modelos dbt
 	$(DBT) build --project-dir dbt --profiles-dir dbt
 
-archive-dir: ## Crea data/archive con dueño 50000:0 y modo 775 (Airflow escribe ahí)
+archive-dir: ## Crea data/archive con dueño $(AIRFLOW_UID):0 y modo 775 (Airflow escribe ahí)
 	mkdir -p data/archive
-	docker run --rm --user 0:0 -v "$(CURDIR)/data/archive:/archive" postgres:16.4-alpine sh -c 'chown 50000:0 /archive && chmod 775 /archive'
+	docker run --rm --user 0:0 -v "$(CURDIR)/data/archive:/archive" postgres:16.4-alpine sh -c 'chown $(AIRFLOW_UID):0 /archive && chmod 775 /archive'
 
-backup-dir: ## Crea data/backups con dueño 50000:0 y modo 775 (Airflow escribe ahí los respaldos)
+backup-dir: ## Crea data/backups con dueño $(AIRFLOW_UID):0 y modo 700 (Airflow escribe ahí los respaldos)
 	mkdir -p data/backups
-	docker run --rm --user 0:0 -v "$(CURDIR)/data/backups:/backups" postgres:16.4-alpine sh -c 'chown 50000:0 /backups && chmod 775 /backups'
+	docker run --rm --user 0:0 -v "$(CURDIR)/data/backups:/backups" postgres:16.4-alpine sh -c 'chown $(AIRFLOW_UID):0 /backups && chmod 700 /backups'
 
 db-grants: ## Otorga a etl_writer SELECT sobre core, marts y meta, crea archive_restore, el rol backup_reader y la base nexora_restore_check (idempotente)
 	docker exec -i nexora-postgres psql -U nexora -d nexora -v ON_ERROR_STOP=1 < infra/postgres/init/05_grants.sql
