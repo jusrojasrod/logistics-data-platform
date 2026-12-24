@@ -1,0 +1,82 @@
+# Override de producción para la VM de Oracle Cloud (Ampere A1, 12 GB).
+#
+# Uso, siempre como tercer archivo y desde la raíz del repo:
+#   docker compose -f docker-compose.yml -f docker-compose.bi.yml \
+#     -f infra/oracle/docker-compose.prod.yml <comando>
+#
+# Solo fija tres cosas:
+#   - mem_limit de cada servicio de larga duración (suma: 10 496 MiB);
+#   - restart: unless-stopped en esos servicios. airflow-init no aparece aquí
+#     y conserva restart: "no" (con unless-stopped se relanzaría en bucle);
+#   - healthcheck de airflow-scheduler, airflow-dag-processor y
+#     airflow-triggerer, que no lo tienen en docker-compose.yml.
+#
+# No redefine puertos: la base ya los publica en 127.0.0.1 y, en un override,
+# una lista de ports se suma a la de la base en lugar de sustituirla.
+#
+# Reparto de memoria (MiB):
+#   Airflow 4096  = api 1280 + scheduler 1280 + dag-processor 896 + triggerer 640
+#   Superset 2560 = web 1536 + worker 640 + beat 384
+#   PostgreSQL 2048, MongoDB 1024, Redis 512, mock-api 256
+
+x-airflow-job-healthcheck: &airflow-job-healthcheck
+  # La CLI de Airflow tarda unos segundos en cargar; cada 60 s limita su coste
+  # de memoria dentro del mem_limit del servicio.
+  interval: 60s
+  timeout: 30s
+  retries: 3
+  start_period: 60s
+
+services:
+  postgres:
+    mem_limit: 2048m
+    restart: unless-stopped
+
+  mongo:
+    mem_limit: 1024m
+    restart: unless-stopped
+
+  mock-api:
+    mem_limit: 256m
+    restart: unless-stopped
+
+  airflow-api-server:
+    mem_limit: 1280m
+    restart: unless-stopped
+
+  airflow-scheduler:
+    mem_limit: 1280m
+    restart: unless-stopped
+    healthcheck:
+      <<: *airflow-job-healthcheck
+      test: ["CMD-SHELL", "airflow jobs check --job-type SchedulerJob --local || exit 1"]
+
+  airflow-dag-processor:
+    mem_limit: 896m
+    restart: unless-stopped
+    healthcheck:
+      <<: *airflow-job-healthcheck
+      test: ["CMD-SHELL", "airflow jobs check --job-type DagProcessorJob --local || exit 1"]
+
+  airflow-triggerer:
+    mem_limit: 640m
+    restart: unless-stopped
+    healthcheck:
+      <<: *airflow-job-healthcheck
+      test: ["CMD-SHELL", "airflow jobs check --job-type TriggererJob --local || exit 1"]
+
+  redis:
+    mem_limit: 512m
+    restart: unless-stopped
+
+  superset:
+    mem_limit: 1536m
+    restart: unless-stopped
+
+  superset-worker:
+    mem_limit: 640m
+    restart: unless-stopped
+
+  superset-beat:
+    mem_limit: 384m
+    restart: unless-stopped
