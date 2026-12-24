@@ -163,6 +163,8 @@ Count as of 2026-11-23 on the repository, with `find`, `ls`, `dbt ls --resource-
 - [ADR-003](adr/ADR-003-dbt.md): dbt for transformations.
 - [ADR-004](adr/ADR-004-airflow-3.md): Airflow 3.
 - [ADR-005](adr/ADR-005-superset.md): Apache Superset as the BI tool.
+- [ADR-008](adr/ADR-008-oracle-always-free.md): Oracle Cloud Always Free for production.
+- [ADR-017](adr/ADR-017-tailscale-private-access.md): private access through Tailscale.
 - **SCD2 with inferred member** for facts that arrive before their dimension: [`dim_vehicle`](../dbt/models/core/dimensions/dim_vehicle.sql) and [`dim_driver`](../dbt/models/core/dimensions/dim_driver.sql).
 - **Quarantine with rule and reason**, not just failing tests: [`dbt/models/quarantine/`](../dbt/models/quarantine).
 - **Append-only `raw`**, with a per-table watermark ([`watermark.py`](../src/nexora/ingestion/batch/watermark.py)) and a file registry by hash ([`loaders.py`](../src/nexora/ingestion/batch/loaders.py)).

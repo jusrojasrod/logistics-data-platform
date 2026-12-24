@@ -163,6 +163,8 @@ Conteo del 2026-11-23 sobre el repositorio, con `find`, `ls`, `dbt ls --resource
 - [ADR-003](docs/adr/ADR-003-dbt.md): dbt para las transformaciones.
 - [ADR-004](docs/adr/ADR-004-airflow-3.md): Airflow 3.
 - [ADR-005](docs/adr/ADR-005-superset.md): Apache Superset como herramienta de BI.
+- [ADR-008](docs/adr/ADR-008-oracle-always-free.md): Oracle Cloud Always Free para producción.
+- [ADR-017](docs/adr/ADR-017-tailscale-private-access.md): acceso privado por Tailscale.
 - **SCD2 con miembro inferido** para hechos que llegan antes que su dimensión: [`dim_vehicle`](dbt/models/core/dimensions/dim_vehicle.sql) y [`dim_driver`](dbt/models/core/dimensions/dim_driver.sql).
 - **Cuarentena con regla y motivo**, no solo tests que fallan: [`dbt/models/quarantine/`](dbt/models/quarantine).
 - **`raw` append-only**, con watermark por tabla ([`watermark.py`](src/nexora/ingestion/batch/watermark.py)) y registro de archivos por hash ([`loaders.py`](src/nexora/ingestion/batch/loaders.py)).
