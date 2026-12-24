@@ -294,6 +294,7 @@ make db-grants
 - `AIRFLOW_UID` en `.env` debe ser la salida de `id -u`. `make backup-dir` y `make archive-dir` lo toman del entorno o, si no, de `.env` (50000 si no hay ninguno).
 - `make backup-dir` crea `data/backups` con dueño `AIRFLOW_UID:0` y modo `700`.
 - Si cambias `AIRFLOW_UID` en un entorno ya levantado, las carpetas y los respaldos existentes siguen siendo del uid anterior: hay que cambiar su dueño con `sudo chown -R <uid>:0 data/archive data/backups` y recrear el volumen de logs de Airflow (`nexora_airflow-logs`) con los contenedores de Airflow parados.
+- En la VM de producción no hay `make`: `data/backups` se crea como el operador con `mkdir -p -m 700 data/backups` y ya queda con su dueño, porque allí `AIRFLOW_UID` es el uid del operador (§10.7). En un volumen nuevo de PostgreSQL, el rol `backup_reader` y `nexora_restore_check` los crea la inicialización de la base, con `BACKUP_READER_PASSWORD` del `.env`.
 - `make db-grants` crea de forma idempotente el rol `backup_reader`, con la contraseña de `BACKUP_READER_PASSWORD` en `.env`, y la base de prueba `nexora_restore_check`, cuyo dueño es `etl_writer` y a la que solo `etl_writer` puede conectarse. Sin `BACKUP_READER_PASSWORD`, falla.
 
 ### 6.3 Respaldo manual y verificación
@@ -367,14 +368,51 @@ Medidos el 2026-12-22 (UTC) en el entorno local:
 
 Son mediciones de una sola ejecución con los datos sintéticos locales; cambian con el volumen de datos.
 
+#### Dimensionado del disco en la VM de producción
+
+La VM (§10) necesita espacio libre para tres cosas a la vez: los respaldos retenidos, el SQL temporal de una restauración de prueba y la base `nexora_restore_check` restaurada. La estimación sale de las mediciones locales de la tabla anterior, no de la VM:
+
+| Concepto | Cálculo | Estimación |
+|---|---|---|
+| Respaldos retenidos | 5 carpetas semanales en 30 días × 103884993 B | ≈ 0,52 GB (519424965 B) |
+| SQL temporal de la restauración | Medida local del SQL generado | ≈ 1,13 GB (1132332796 B) |
+| Base restaurada | Medida local de `nexora_restore_check` | ≈ 1,29 GB (1287721443 B) |
+| Total | Suma de las tres | ≈ 2,94 GB (2939479204 B) |
+
+Cada respaldo manual (§6.3) suma otra carpeta hasta que la retención la borra. La estimación es válida mientras `nexora` tenga un tamaño parecido al local; con otro volumen de datos se recalcula con el mismo método.
+
+Método en la VM, en la terminal SSH de la VM y la carpeta `~/logistics-data-platform/repo`, justo después de un respaldo y una restauración de prueba (§10.10):
+
+```bash
+df -B1 --output=avail . /var/lib/docker
+du -sb "data/backups/$(ls -1 data/backups | grep -E '^[0-9]{8}T[0-9]{6}Z$' | sort | tail -1)"
+docker exec nexora-postgres psql -U nexora -d nexora -At -c "select pg_database_size('nexora'), pg_database_size('nexora_restore_check')"
+```
+
+- `df` imprime una cabecera `Avail` y, por ruta, los bytes libres: la del checkout (respaldos y SQL temporal en `data/restore-tmp`) y la de Docker (la base restaurada vive en el volumen de PostgreSQL). Si las dos rutas están en el mismo disco, imprimen el mismo valor y la estimación completa se compara con él; si no, cada parte con la suya.
+- `du -sb` da el tamaño real de la carpeta del último respaldo y `pg_database_size` el de las dos bases.
+- Criterio: el espacio libre tiene que cubrir el total estimado. Si no lo cubre, no se sigue con la activación de los DAGs (§10.12) hasta resolverlo.
+
+Valores en la VM:
+
+| Medida | Valor | Fecha | Artefacto |
+|---|---|---|---|
+| Espacio libre (`df`) | por medir | por medir | por medir |
+| Carpeta del último respaldo (`du -sb`) | por medir | por medir | por medir |
+| `nexora` y `nexora_restore_check` (`pg_database_size`) | por medir | por medir | por medir |
+
 ## 7. Seguridad operativa
 
-- SSH con llave; contraseña deshabilitada.
-- Cortafuegos cerrado salvo SSH desde IP conocida.
-- Sin puertos públicos: el acceso a BI va por Tailscale con HTTPS, solo desde los dispositivos autorizados de la tailnet.
+- SSH solo con llave, sin contraseña y sin `root` (`infra/oracle/bootstrap.sh`, §10.6).
+- Dos cortafuegos: la Security List de Oracle Cloud admite solo 22/tcp desde la IP del operador, y en la VM `ufw` deniega toda la entrada salvo 22/tcp y la interfaz `tailscale0`. `fail2ban` vigila `sshd`.
+- Sin puertos públicos: el acceso a Superset y Airflow va por Tailscale con HTTPS (`tailscale serve`, certificado de la tailnet), solo desde los dispositivos autorizados de la tailnet. Los contenedores publican sus puertos solo en `127.0.0.1`. La política de acceso de la tailnet se gestiona en la consola de Tailscale y da acceso solo a quien deba entrar.
+- Superset y Airflow piden su propio usuario y contraseña: estar en la tailnet no basta para entrar. Airflow usa SimpleAuthManager (§7.2); en producción solo es alcanzable por la tailnet y su contraseña está en el `.env` de la VM.
+- Actualizaciones de seguridad automáticas y diarias (`unattended-upgrades`, también para Tailscale), sin reinicio automático (§10.13).
+- El grupo `docker` equivale a `root`: el operador de la VM pertenece a él para usar Docker sin `sudo`, y nadie más debe pertenecer (§10.15).
 - Rotación de secretos documentada y ejecutada al menos cada trimestre.
 - El token Bearer de la API, su rotación y el usuario de aplicación de MongoDB están en [`05_governance_policy.md`](05_governance_policy.md) §10.
-- `.env` con permisos restringidos y fuera de git.
+- `.env` con permisos restringidos (600) y fuera de git. En la VM lo genera `infra/oracle/init_env.sh` con secretos aleatorios, sin mostrarlos (§10.7).
+- Ni el nombre de la VM en la tailnet, ni sus direcciones, ni la IP pública se escriben en el repositorio: este runbook usa `<ts-host>` y `<ip-pública>`.
 
 ### 7.1 Rotación de contraseñas locales de los roles
 
@@ -414,7 +452,7 @@ make up
 
 El usuario y la contraseña se toman de `AIRFLOW_ADMIN_USER` y `AIRFLOW_ADMIN_PASSWORD` en `.env`, sin valores por defecto publicados. Airflow usa SimpleAuthManager: el usuario configurado queda con rol `admin` y su contraseña se escribe en un archivo JSON dentro de un volumen de ejecución, fuera del repo. Las mismas credenciales valen para la interfaz web y para la API.
 
-Para entrar en la UI, abrir `http://localhost:8080` y usar esas credenciales. Para la API, obtener primero un token con el mismo usuario y contraseña:
+Para entrar en la UI, abrir `http://localhost:8080` (en producción, `https://<ts-host>:8443/` desde un dispositivo de la tailnet, §10.9) y usar esas credenciales. Para la API, obtener primero un token con el mismo usuario y contraseña:
 
 ```bash
 set -a; . ./.env; set +a
@@ -431,12 +469,93 @@ SimpleAuthManager está pensado para desarrollo: guarda las contraseñas en text
 
 ## 8. Instancia gratuita: inactividad
 
-Los proveedores gratuitos pueden reclamar instancias ociosas. Mitigaciones:
+Oracle Cloud puede reclamar una instancia Always Free ociosa: lo hace si, durante 7 días, el percentil 95 del uso de CPU, el de red y, en las formas Ampere A1, el de memoria quedan todos por debajo del 20 %. Basta con que uno de los tres supere el 20 % para que la instancia no se considere ociosa.
 
-1. Pipeline diario y latido sintético moderado.
-2. Monitoreo de disponibilidad con alerta.
-3. Si la instancia se detiene, reiniciar; los volúmenes se conservan.
-4. Documentar el estado en el registro de incidentes.
+Mitigación:
+
+1. Los DAGs del pipeline corren programados cada día (§10.12).
+2. Se mide el uso real en una ventana de 7 días (§8.1 y §8.2).
+3. Latido sintético solo si la medición lo exige: si los tres p95 de la ventana quedan por debajo del 20 %, hace falta una carga adicional; si alguno llega al 20 %, no. La decisión se anota en §8.2 con las cifras.
+4. Si la instancia se detiene, se arranca desde la consola de Oracle Cloud; los volúmenes se conservan y los contenedores vuelven solos (`restart: unless-stopped`).
+
+### 8.1 Muestreo y ventana de medición
+
+`bootstrap.sh` instala `/etc/cron.d/nexora-usage`, que cada minuto lanza `infra/oracle/usage_sampler.sh sample` como el operador. Cada ejecución añade una línea a `~/nexora-usage/usage.csv` (fuera del repo, carpeta 700 y archivo 600) con la hora UTC, los contadores de CPU de `/proc/stat`, la memoria total y disponible de `/proc/meminfo` y los bytes recibidos y enviados de la interfaz de la ruta por defecto. Comprobación, en la terminal SSH de la VM:
+
+```bash
+tail -n 2 ~/nexora-usage/usage.csv
+```
+
+Salida esperada: dos líneas de 15 campos separados por comas, la primera con una hora UTC (`AAAA-MM-DDTHH:MM:SSZ`) de hace menos de dos minutos.
+
+**Apertura y cierre.** La ventana abre en la primera hora UTC completa tras despausar el último de los cinco DAGs del pipeline (si fue a las 10:17:42Z, abre a las 11:00:00Z) y cierra 7 días después. El mismo bloque que despausa calcula las dos horas (§10.12), así que entre el último `unpause` y el cálculo no puede pasar una hora en punto. Una ejecución que lance el propio `unpause` queda fuera de la ventana.
+
+**Al abrir se anota** (en la terminal SSH de la VM, carpeta `~/logistics-data-platform/repo`):
+
+```bash
+git rev-parse HEAD
+docker inspect -f '{{.Name}} {{.Created}} {{.State.StartedAt}}' $(docker ps -q)
+for d in dag_ingest_batch dag_ingest_apis dag_governance_quality dag_archive_raw dag_backup_postgres; do docker exec nexora-airflow-scheduler airflow dags list-runs "$d" -o plain | awk '$1 ~ /^dag_/'; done
+```
+
+Salida esperada: el commit desplegado; una línea por contenedor con su nombre, `Created` y `StartedAt`; y, por DAG, la cabecera y todas sus ejecuciones (el `awk` quita el aviso de configuración que Airflow imprime por la salida estándar).
+
+| Dato de la apertura | Valor |
+|---|---|
+| Último `unpause` | por medir |
+| Apertura | por medir |
+| Cierre | por medir |
+| Commit desplegado | por medir |
+| `Created` y `StartedAt` de cada contenedor | por medir |
+| Ejecuciones creadas al despausar | por verificar: se anota si `unpause` lanza una ejecución del intervalo más reciente |
+
+**Durante la ventana** no se despliega código ni se recrean contenedores, y no se lanzan DAGs a mano; si ocurre, se anota aquí con su hora. Las ejecuciones manuales no cuentan en el KPI 26, que solo toma `run_type = 'scheduled'`. Un fallo de una ejecución programada sí cuenta: es el dato.
+
+**Regla de reinicio.** La ventana empieza de nuevo, con una apertura nueva y el motivo anotado en la tabla de incidencias de §8.2, si se cumple cualquiera de estas condiciones:
+
+- (a) `usage_sampler.sh report` sobre la ventana da `hueco_max_s` mayor que 86400: la VM estuvo parada más de 24 horas. `hueco_max_s` es el mayor hueco entre dos muestras consecutivas dentro de la ventana; no cuenta el tiempo entre la apertura y la primera muestra ni entre la última muestra y el cierre.
+- (b) `git rev-parse HEAD` en la VM no coincide con el commit anotado al abrir: hubo un redespliegue de código.
+- (c) Algún contenedor tiene un `Created` posterior a la apertura: se recreó con `up`, es decir, hubo un redespliegue.
+
+Un `StartedAt` posterior a la apertura con un `Created` anterior es un reinicio del contenedor (por `unless-stopped`, por una actualización de Docker o por un reinicio de la VM). Se anota y no reinicia la ventana, salvo que también se cumpla (a).
+
+### 8.2 Cierre de la ventana
+
+La consulta del KPI 26 se lanza **no antes de cierre + 2 horas**: los callbacks registran cada ejecución al terminar, y ese margen deja que las iniciadas cerca del cierre ya figuren en `meta.pipeline_runs`. En la terminal SSH de la VM, carpeta `~/logistics-data-platform/repo`, con `<apertura>` y `<cierre>` de §8.1 y `<gbps>` el ancho de banda de la forma que muestra la consola de Oracle Cloud:
+
+```bash
+docker exec nexora-postgres psql -U nexora -d nexora -v ON_ERROR_STOP=1 -At -c "select to_char(100.0 * count(*) filter (where state = 'success') / nullif(count(*), 0), 'FM990.0'), count(*) from meta.pipeline_runs where run_type = 'scheduled' and start_ts >= '<apertura>'::timestamptz and start_ts < '<cierre>'::timestamptz"
+bash infra/oracle/usage_sampler.sh report '<apertura>' '<cierre>' --nic-gbps <gbps>
+git rev-parse HEAD
+docker inspect -f '{{.Name}} {{.Created}} {{.State.StartedAt}}' $(docker ps -q)
+```
+
+Salida esperada:
+
+- la consulta, una línea `<porcentaje>|<conteo>` con un conteo mayor que 0;
+- `report`, las líneas `muestras=`, `intervalos_cpu=`, `intervalos_red=`, `cpu_p95_pct=`, `memoria_p95_pct=`, `red_rx_p95_bytes_s=`, `red_tx_p95_bytes_s=`, `red_p95_bytes_s=`, `red_p95_pct=` y `hueco_max_s=` (sin `--nic-gbps`, `red_p95_pct` sale como «por medir»);
+- el mismo commit que en la apertura y ningún `Created` posterior a la apertura.
+
+Si no se cumple la regla de reinicio de §8.1, la ventana empieza de nuevo y estos valores no se publican.
+
+| Resultado de la ventana | Valor |
+|---|---|
+| KPI 26, tasa de éxito del pipeline (ejecuciones programadas) | por medir |
+| Ejecuciones programadas en la ventana | por medir |
+| p95 de CPU | por medir |
+| p95 de memoria | por medir |
+| p95 de red (bytes/s y % del ancho de banda de la forma) | por medir |
+| `hueco_max_s` | por medir |
+| Decisión sobre el latido | por medir |
+| Fecha de la consulta | por medir |
+
+El valor del KPI 26 se copia también a [`02_kpi_catalog.md`](02_kpi_catalog.md) (`DG-05`) con su fecha y su artefacto.
+
+Incidencias de la ventana (reinicios de contenedores o de la VM, despliegues, ejecuciones manuales, reinicios de la ventana):
+
+| Fecha (UTC) | Incidencia | Efecto en la ventana |
+|---|---|---|
+| — | Ninguna registrada todavía | — |
 
 ## 9. Contactos y escalamiento
 
@@ -445,3 +564,359 @@ Los proveedores gratuitos pueden reclamar instancias ociosas. Mitigaciones:
 | 1 | Responsable técnico | Cualquier alerta |
 | 2 | Responsable de datos | Incidente alto o crítico |
 | 3 | Responsable de negocio | Afectación a indicadores publicados |
+
+## 10. Producción en Oracle Cloud
+
+La plataforma de producción corre en una VM Ampere A1 de Oracle Cloud (Always Free, [ADR-008](adr/ADR-008-oracle-always-free.md)) con acceso privado por Tailscale ([ADR-017](adr/ADR-017-tailscale-private-access.md)). Esta sección sigue el orden de una instalación nueva. Lo que solo se conoce tras ejecutarlo en la VM figura como «por medir» o «por anotar».
+
+### 10.1 Convenciones
+
+- **Terminal local:** la del equipo del operador, en la carpeta `repo/` del clon local.
+- **Terminal SSH de la VM:** `ssh ubuntu@<ip-pública>` y, salvo que se diga otra cosa, la carpeta `~/logistics-data-platform/repo`. El operador es el usuario `ubuntu` que crea la imagen de Oracle Cloud con la llave SSH del operador; no se crea otro usuario.
+- **Consola de Oracle Cloud** y **consola de Tailscale:** sus interfaces web.
+- `<ip-pública>` es la IP pública de la VM; `<ts-host>`, el nombre completo de la VM en la tailnet (MagicDNS). Ni estos valores ni el nombre de la tailnet se escriben en el repositorio, en commits ni en issues.
+- Lo que exige `root` en la VM se hace solo con `sudo bash infra/oracle/bootstrap.sh [--check]`. El resto se ejecuta como `ubuntu`, sin `sudo`.
+- En la VM no hay `make`: se usan los comandos directos. Los de Compose llevan siempre los tres archivos; en cada sesión de la terminal SSH de la VM se define una vez:
+
+```bash
+cp_prod() { docker compose -f docker-compose.yml -f docker-compose.bi.yml -f infra/oracle/docker-compose.prod.yml "$@"; }
+```
+
+### 10.2 Crear la VM
+
+Consola de Oracle Cloud, «Compute» → «Instances» → «Create instance»:
+
+1. Nombre: uno genérico, sin datos personales ni de la empresa. Es también el nombre de máquina y, por tanto, el nombre en la tailnet, que queda en los registros públicos de Certificate Transparency al emitir el certificado HTTPS.
+2. Imagen: Canonical Ubuntu 24.04 (la variante aarch64, que la consola elige al cambiar a una forma Ampere).
+3. Forma: Ampere, `VM.Standard.A1.Flex`, con 2 OCPU y 12 GB de memoria.
+4. Red: subred pública con IPv4 pública asignada.
+5. Llave SSH: la llave pública del operador (`~/.ssh/<llave>.pub` del equipo local).
+6. Volumen de arranque: tamaño personalizado de 200 GB.
+
+Salida esperada: la instancia en estado «Running» y su IP pública en la página de detalle. Si la región no tiene capacidad A1, la creación falla con «Out of host capacity»: se reintenta más tarde o en otra región.
+
+Comprobación, en la terminal local:
+
+```bash
+ssh ubuntu@<ip-pública> uname -m
+ssh ubuntu@<ip-pública> grep VERSION_ID /etc/os-release
+```
+
+Salida esperada: `aarch64` y `VERSION_ID="24.04"`.
+
+### 10.3 Security List
+
+Consola de Oracle Cloud, «Networking» → «Virtual cloud networks» → la VCN de la instancia → «Security Lists» → la lista de la subred → «Ingress Rules»:
+
+1. La regla de 22/tcp pasa de `0.0.0.0/0` a `<tu-ip>/32`, donde `<tu-ip>` es la IP pública actual del equipo local (por ejemplo, la que devuelve `curl -4 -s https://ifconfig.me` en la terminal local).
+2. Ninguna otra regla de entrada TCP o UDP. Las reglas ICMP que Oracle Cloud crea por defecto no abren puertos y se dejan.
+
+Salida esperada: la lista de reglas de entrada con una sola regla TCP, destino 22, origen `<tu-ip>/32`. En la terminal local, `ssh ubuntu@<ip-pública> true` sigue funcionando (salida 0).
+
+**Si la IP del equipo local cambia,** SSH deja de responder (`Connection timed out`). Se corrige editando el origen de esa misma regla con la IP nueva.
+
+### 10.4 Tailscale: cuenta y consola
+
+Consola de Tailscale:
+
+1. Crear una cuenta en el plan gratuito.
+2. En «DNS», activar MagicDNS y, en el mismo apartado, los certificados HTTPS («HTTPS Certificates»).
+3. En «Access controls», dejar acceso a la VM solo a quien deba entrar. Con la política por defecto, todo miembro de la tailnet alcanza todos los dispositivos.
+4. Para comprobar el acceso desde el equipo local, instalar Tailscale en él e iniciar sesión con la misma cuenta.
+
+Salida esperada: en «DNS», MagicDNS y HTTPS Certificates aparecen activados, y el nombre de la tailnet, que no se copia al repositorio.
+
+El alta de la VM en la tailnet se hace en §10.6 y es solo interactiva: no se usan auth keys.
+
+### 10.5 Código en la VM
+
+Terminal SSH de la VM, carpeta `~` (el home de `ubuntu`), con `<url-del-repositorio>` la URL HTTPS pública del repositorio y `<rama>` la rama que se despliega (`main` en operación normal):
+
+```bash
+git clone --branch <rama> <url-del-repositorio> logistics-data-platform/repo
+cd logistics-data-platform/repo
+git rev-parse --abbrev-ref HEAD
+```
+
+Salida esperada: `Cloning into 'logistics-data-platform/repo'...` y, al final, el nombre de la rama. Los cambios posteriores llegan con `git pull --ff-only` desde esa carpeta; durante la ventana de medición de §8.1 no se actualiza el código.
+
+La ruta del checkout no puede contener comillas simples, `%` ni saltos de línea: `bootstrap.sh` la escribe en el cron y lo rechaza.
+
+### 10.6 Endurecimiento con `bootstrap.sh`
+
+Antes de empezar, abre una segunda terminal SSH de la VM y déjala abierta hasta el final: si un cambio de SSH o del cortafuegos cortara el acceso, esa sesión sigue viva. Si ambas se pierden, queda la consola de Oracle Cloud (§10.14).
+
+**1. Inventario de la VM recién creada.** Terminal SSH de la VM, carpeta `~/logistics-data-platform/repo`:
+
+```bash
+sudo bash infra/oracle/bootstrap.sh --check
+```
+
+Salida esperada: empieza por `== bootstrap --check (operador: ubuntu)`, imprime una línea `OK` o `FALLO` por comprobación, el bloque `-- Inventario (sin juzgar)` con `iptables -S INPUT` e `ip6tables -S INPUT`, y termina con `RESULTADO: <n> FALLOS` y salida 1. Es lo normal antes de aplicar. El inventario se guarda para compararlo con el del paso 4.
+
+**2. Aplicar.** Misma terminal y carpeta:
+
+```bash
+sudo bash infra/oracle/bootstrap.sh
+```
+
+Salida esperada: los pasos `== Paquetes del archivo de Ubuntu`, `== Repositorio apt de Tailscale`, `== Actualizaciones automáticas`, `== SSH solo con llave y sin root`, `== fail2ban`, `== Cortafuegos (ufw)`, `== Docker y grupo docker` (con `ubuntu añadido al grupo docker` la primera vez), `== Cron del muestreo de uso` y `== Tailscale`. En el primer uso imprime `Abre en el navegador el enlace que aparece a continuación para dar de alta la VM.` y, a continuación, `tailscale up` muestra un enlace de inicio de sesión de Tailscale. Ábrelo en el navegador, inicia sesión con la cuenta de §10.4 y autoriza la máquina; el script sigue solo. Termina con:
+
+```text
+Bootstrap completo. Cierra y abre la sesión SSH y lanza: sudo bash infra/oracle/bootstrap.sh --check
+```
+
+Si `apt` tuviera que desinstalar algún paquete, el script se detiene sin tocar nada más (`apt no pudo instalar … sin desinstalar otros paquetes`). Si `sshd -t` falla, borra su archivo de configuración y SSH queda como estaba. El script es idempotente: se puede repetir.
+
+**3. Cerrar y abrir la sesión.** El grupo `docker` solo vale en una sesión nueva. En la terminal SSH de la VM, `exit`; en la terminal local, `ssh ubuntu@<ip-pública>` otra vez, y:
+
+```bash
+id -nG
+```
+
+Salida esperada: la lista de grupos contiene `docker`.
+
+**4. Comprobación.** Terminal SSH de la VM, carpeta `~/logistics-data-platform/repo`:
+
+```bash
+sudo bash infra/oracle/bootstrap.sh --check
+```
+
+Salida esperada, entre otras líneas `OK`:
+
+- `passwordauthentication no`, `kbdinteractiveauthentication no`, `permitrootlogin no` y `pubkeyauthentication yes` (de `sshd -T`);
+- `Status: active`, `Default: deny (incoming), allow (outgoing)…` y, como únicas reglas `ALLOW IN`, `22/tcp` y `Anywhere on tailscale0` (con sus variantes `(v6)`);
+- la salida de `fail2ban-client status sshd`;
+- `id -nG ubuntu:` con `docker`;
+- `BackendState: Running` y la salida de `tailscale serve status` con los dos destinos de §10.9;
+- el inventario de `iptables` e `ip6tables`;
+- última línea `RESULTADO: OK`, con salida 0.
+
+Comprobaciones desde la terminal local, sin `sudo`:
+
+```bash
+ssh -o PubkeyAuthentication=no -o PreferredAuthentications=password -o BatchMode=yes ubuntu@<ip-pública> true
+ssh ubuntu@<ip-pública> systemctl is-active docker ufw fail2ban unattended-upgrades tailscaled
+```
+
+Salida esperada: `ubuntu@<ip-pública>: Permission denied (publickey).` y cinco líneas `active`.
+
+**Inventario de `iptables` antes y después del bootstrap:** por anotar tras el primer bootstrap. Se compara el `iptables -S INPUT` y el `ip6tables -S INPUT` del paso 1 con los del paso 4 y aquí se escribe solo lo observado. Si alguna regla de la imagen impide que funcionen `ufw` o `tailscale0`, se detiene la instalación antes de cambiar `bootstrap.sh`.
+
+Archivos del sistema que escribe `bootstrap.sh` (todos con dueño `root` y modo 644): `/etc/ssh/sshd_config.d/01-nexora-hardening.conf`, `/etc/fail2ban/jail.d/nexora-sshd.local`, `/etc/apt/apt.conf.d/20auto-upgrades`, `/etc/apt/apt.conf.d/52nexora-unattended-origins`, `/etc/apt/sources.list.d/tailscale.list`, `/usr/share/keyrings/tailscale-archive-keyring.gpg` y `/etc/cron.d/nexora-usage`.
+
+### 10.7 `.env` de producción
+
+Terminal SSH de la VM, carpeta `~/logistics-data-platform/repo`, sin `sudo`:
+
+```bash
+bash infra/oracle/init_env.sh
+stat -c %a .env
+```
+
+El script pide, sin eco, `Contraseña para AIRFLOW_ADMIN_PASSWORD:` y `Contraseña para SUPERSET_ADMIN_PASSWORD:`. Teclea una contraseña fuerte para cada una; no pueden estar vacías ni llevar comilla simple. Salida esperada:
+
+```text
+init_env: .env escrito con modo 600; los valores no se muestran.
+600
+```
+
+- Parte de `.env.example`. Genera al azar las contraseñas de los roles y servicios, `AIRFLOW_JWT_SECRET`, `NEXORA_API_TOKEN`, `SUPERSET_SECRET_KEY` y `AIRFLOW_FERNET_KEY`; pone en `NEXORA_MONGO_APP_DSN` la misma contraseña que en `MONGO_APP_PASSWORD`; fija `AIRFLOW_UID` con la salida de `id -u` y `NEXORA_SCALE=demo`. `SMTP_PASSWORD` queda vacía.
+- Los usuarios de administrador son los de `.env.example` (`AIRFLOW_ADMIN_USER` y `SUPERSET_ADMIN_USER`).
+- Ningún valor se imprime ni pasa por la línea de comandos de otro proceso.
+- Si `.env` ya existe, falla con `init_env: .env ya existe; usa --force para reemplazarlo`. Reemplazarlo con `--force` cambia todos los secretos: las contraseñas de los roles de PostgreSQL solo se aplican al crear el volumen (§7.1).
+
+### 10.8 Construcción y arranque
+
+Terminal SSH de la VM, carpeta `~/logistics-data-platform/repo`, con `cp_prod` definida (§10.1):
+
+```bash
+mkdir -p -m 700 data/backups && mkdir -p -m 775 data/archive
+cp_prod build
+cp_prod up -d --wait; echo "up rc=$?"
+```
+
+Las imágenes se construyen en la VM para arm64, sin registro. Salida esperada: la construcción sin errores y `up rc=0`. `data/` no está versionada y se crea aquí con el operador como dueño.
+
+Estado y memoria:
+
+```bash
+cp_prod config -q && echo config-ok
+cp_prod ps --format '{{.Service}} {{.Health}}'
+cp_prod ps -a --format '{{.Service}} {{.State}} {{.ExitCode}}' | grep '^airflow-init '
+docker stats --no-stream --format '{{.Name}} {{.MemUsage}}'
+docker run --rm --entrypoint pg_dump nexora/airflow:3.4.0 --version
+```
+
+Salida esperada:
+
+- `config-ok`;
+- los 11 servicios de larga duración con `healthy`, incluidos `airflow-scheduler`, `airflow-dag-processor` y `airflow-triggerer`, cuyos healthchecks (`airflow jobs check --local`) añade el override de producción;
+- `airflow-init exited 0`;
+- en `docker stats`, tras la barra, los límites del override: Airflow API y scheduler 1.25GiB, dag-processor 896MiB, triggerer 640MiB, Superset 1.5GiB, worker 640MiB, beat 384MiB, PostgreSQL 2GiB, MongoDB 1GiB, Redis 512MiB y mock-api 256MiB (suma: 10 496 MiB);
+- `pg_dump (PostgreSQL) 18.x`.
+
+| Medida en la VM | Valor | Fecha |
+|---|---|---|
+| Memoria usada por contenedor (`docker stats --no-stream`) | por medir | por medir |
+| Duración de la construcción de las imágenes | por medir | por medir |
+
+### 10.9 Acceso por Tailscale con HTTPS
+
+`bootstrap.sh` publica con `tailscale serve` por HTTPS, con el certificado de la tailnet:
+
+| Servicio | URL desde la tailnet | Destino en la VM |
+|---|---|---|
+| Superset | `https://<ts-host>/` | `http://127.0.0.1:8088` |
+| Airflow | `https://<ts-host>:8443/` | `http://127.0.0.1:8080` |
+
+Comprobación en la terminal SSH de la VM:
+
+```bash
+tailscale status
+tailscale serve status
+```
+
+Salida esperada: `tailscale status` lista la VM (y los dispositivos de la tailnet) con salida 0; `tailscale serve status` muestra solo `https://<ts-host>` → `http://127.0.0.1:8088` y `https://<ts-host>:8443` → `http://127.0.0.1:8080`, sin Funnel.
+
+Desde un equipo de la tailnet (terminal local, si el equipo local está en ella; cualquier carpeta):
+
+```bash
+curl -sI https://<ts-host>/ | head -1
+curl -sI https://<ts-host>/superset/welcome/ | grep -iE '^(HTTP|location)'
+curl -sI https://<ts-host>:8443/ | grep -iE '^(HTTP|location)'
+curl -m 5 http://<ts-host>:8088; echo "rc=$?"
+curl -m 5 http://<ts-host>:8080; echo "rc=$?"
+```
+
+Salida esperada: Superset responde `200` o `302` hacia `/login/`; `/superset/welcome/` sin sesión responde `302` con `location` de login; Airflow en `:8443` responde `200` o redirige a login; todo sin `-k`, porque el certificado es válido. Los dos `curl` por HTTP en claro fallan (`rc` distinto de 0).
+
+Desde fuera de la tailnet (terminal local con Tailscale desconectado, cualquier carpeta):
+
+```bash
+for u in http://<ip-pública>:8088 http://<ip-pública>:8080 http://<ip-pública>:80 https://<ip-pública>; do curl -m 5 -sk -o /dev/null "$u"; echo "$u rc=$?"; done
+```
+
+Salida esperada: `rc` distinto de 0 en las cuatro URL.
+
+Sockets en escucha, en la terminal SSH de la VM:
+
+```bash
+ss -tlnH | awk '{print $4}' | grep -vE '^(127\.[0-9.]+|\[::1\])(%[a-z0-9]+)?:[0-9]+$|:22$'
+```
+
+Salida esperada: solo direcciones de la tailnet (rango CGNAT de Tailscale y su prefijo IPv6) o ninguna línea. Cualquier otra dirección, como `0.0.0.0` o `[::]` en un puerto distinto del 22, es un servicio expuesto que se corrige antes de seguir.
+
+Entrada con usuario: en el navegador de un dispositivo de la tailnet, abrir las dos URL y entrar con `SUPERSET_ADMIN_USER` y `AIRFLOW_ADMIN_USER` y sus contraseñas de §10.7. Salida esperada: la página de inicio de cada aplicación tras el login.
+
+### 10.10 Datos, pipeline, respaldo y restauración
+
+Terminal SSH de la VM, carpeta `~/logistics-data-platform/repo`. Entorno Python del anfitrión (lo usan `scripts/seed_db.sh` y `scripts/restore_backup.py`; `python3-venv` lo instala `bootstrap.sh`):
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -e .
+```
+
+Salida esperada: termina con `Successfully installed …` y salida 0.
+
+Datos del perfil `demo` y una ejecución correcta de cada DAG del pipeline, con `<fecha ISO>` la fecha del día (por ejemplo, `2027-01-04`):
+
+```bash
+bash scripts/seed_db.sh demo </dev/null; echo "seed rc=$?"
+for d in dag_ingest_batch dag_ingest_apis dag_governance_quality dag_archive_raw dag_backup_postgres; do docker exec nexora-airflow-scheduler airflow dags test "$d" <fecha ISO> </dev/null; echo "$d rc=$?"; done
+```
+
+Salida esperada: `seed rc=0` y una línea `<dag> rc=0` por cada DAG. Si alguno falla, se diagnostica con §3 antes de seguir.
+
+Respaldo y restauración de prueba (§6.3 y §6.4):
+
+```bash
+docker exec nexora-airflow-scheduler airflow dags test dag_backup_postgres <fecha ISO>; echo "rc=$?"
+R2=$(ls -1 data/backups | grep -E '^[0-9]{8}T[0-9]{6}Z$' | sort | tail -1)
+stat -c '%a %U %n' data/backups "data/backups/$R2" "data/backups/$R2"/*
+(cd "data/backups/$R2" && sha256sum -c manifest.sha256)
+mkdir -p data/restore-tmp && TMPDIR=$PWD/data/restore-tmp bash scripts/restore_backup.py --target-db nexora_restore_check </dev/null; echo "restore rc=$?"
+```
+
+Salida esperada: `rc=0`; `700 ubuntu` en `data/backups` y en la carpeta del respaldo, y `600 ubuntu` en los tres volcados y los dos manifiestos; `airflow.dump: OK`, `nexora.dump: OK` y `superset.dump: OK`; la tabla de conteos con origen y restaurado iguales y `restore rc=0`. Después, el dimensionado del disco con el método de §6.6.
+
+| Medida en la VM | Valor | Fecha |
+|---|---|---|
+| Duración de `seed_db.sh demo` | por medir | por medir |
+| Duración del respaldo y de la restauración | por medir | por medir |
+
+### 10.11 Reinicio de la VM y comprobación
+
+Antes de despausar los DAGs, se comprueba que todo vuelve solo tras un reinicio.
+
+1. Consola de Oracle Cloud, «Compute» → «Instances» → la instancia → «Reboot» (reinicio normal). Salida esperada: la instancia pasa por «Stopping» y «Starting» y vuelve a «Running».
+2. Terminal SSH de la VM, carpeta `~/logistics-data-platform/repo`:
+
+```bash
+sudo bash infra/oracle/bootstrap.sh --check
+```
+
+Salida esperada: `RESULTADO: OK` (las mismas comprobaciones de §10.6, paso 4).
+
+3. Misma terminal y carpeta, sin `sudo` y sin ningún `up`, con `cp_prod` definida (§10.1):
+
+```bash
+uptime -s
+systemctl is-active docker ufw fail2ban unattended-upgrades tailscaled cron
+systemctl is-enabled docker ufw fail2ban unattended-upgrades tailscaled cron
+cp_prod ps --format '{{.Service}} {{.Health}}' | grep -vc ' healthy$'
+docker inspect -f '{{.Name}} {{.State.StartedAt}}' $(docker ps -q)
+tail -n 2 ~/nexora-usage/usage.csv
+tailscale serve status
+```
+
+Salida esperada: la hora de arranque posterior al reinicio; seis `active`; seis `enabled`; `0` servicios sin `healthy`; todos los `StartedAt` posteriores al arranque; dos líneas de muestreo con hora posterior al arranque; y los dos destinos de §10.9.
+
+Si algo no vuelve solo, no se despausan los DAGs: se corrige en `bootstrap.sh` o en el override y se repite el reinicio.
+
+### 10.12 Activación de los DAGs y apertura de la ventana
+
+Los cinco DAGs del pipeline nacen pausados y sin catchup. Se despausan por CLI, tras las ejecuciones correctas de §10.10 y el reinicio de §10.11. `dag_smoke` no tiene programación y sigue pausado.
+
+Terminal SSH de la VM, carpeta `~/logistics-data-platform/repo`. El bloque despausa los cinco y, sin otra llamada a Airflow en medio, calcula la apertura y el cierre de la ventana (§8.1):
+
+```bash
+for d in dag_ingest_batch dag_ingest_apis dag_governance_quality dag_archive_raw dag_backup_postgres; do docker exec nexora-airflow-scheduler airflow dags unpause "$d" </dev/null || echo "FALLO unpause $d"; done
+t=$(date -u +%s)
+echo "ultimo_unpause=$(date -u -d "@$t" +%Y-%m-%dT%H:%M:%SZ)"
+echo "apertura=$(date -u -d "@$(( (t / 3600 + 1) * 3600 ))" +%Y-%m-%dT%H:%M:%SZ)"
+echo "cierre=$(date -u -d "@$(( (t / 3600 + 1) * 3600 + 7 * 86400 ))" +%Y-%m-%dT%H:%M:%SZ)"
+docker exec nexora-airflow-scheduler airflow dags list -o plain </dev/null | awk '$1 ~ /^dag_/ {print $1, $4}'
+```
+
+Salida esperada: ninguna línea `FALLO`; `ultimo_unpause`, `apertura` (la hora completa siguiente) y `cierre` (apertura + 7 días) en ISO 8601; y `False` para los cinco DAGs del pipeline y `True` para `dag_smoke`. Justo después se anotan en §8.1 las dos horas, el commit, los contenedores y las ejecuciones que hayan creado los `unpause`, con el bloque «Al abrir se anota».
+
+### 10.13 Actualizaciones
+
+`unattended-upgrades` instala cada día las actualizaciones de seguridad de Ubuntu y las de Tailscale, sin reiniciar la VM, para no cortar ejecuciones. Una actualización de Docker reinicia los contenedores, que vuelven solos (`restart: unless-stopped`).
+
+Cuando una actualización pide reinicio, existe `/var/run/reboot-required`. Terminal SSH de la VM, cualquier carpeta:
+
+```bash
+test -f /var/run/reboot-required && cat /var/run/reboot-required.pkgs
+```
+
+Salida esperada: sin salida si no hace falta reiniciar; si hace falta, la lista de paquetes que lo piden. En ese caso se reinicia desde la consola de Oracle Cloud y se comprueba como en §10.11, fuera del horario de los DAGs. Un reinicio durante la ventana de medición se anota en §8.2 y no la reinicia salvo que la VM pase más de 24 horas parada.
+
+Para actualizar el código: terminal SSH de la VM, carpeta `~/logistics-data-platform/repo`, `git pull --ff-only` y `cp_prod up -d --build --wait`. Salida esperada: `Fast-forward` (o `Already up to date.`) y salida 0. Recrear contenedores durante la ventana la reinicia (§8.1).
+
+### 10.14 Rescate
+
+| Situación | Qué hacer | Salida esperada |
+|---|---|---|
+| SSH no responde y la IP del equipo local cambió | Consola de Oracle Cloud: editar el origen de la regla 22/tcp de la Security List con la IP nueva (§10.3) | `ssh ubuntu@<ip-pública> true` sale 0 |
+| SSH no responde por un cambio en la VM | Consola de Oracle Cloud, página de la instancia → «Console connection» → «Launch Cloud Shell connection», y entrar con un usuario con contraseña o revertir el cambio desde allí | Terminal de la VM en el navegador |
+| La VM no aparece en la tailnet o la llave del nodo caducó | Terminal SSH de la VM, carpeta `~/logistics-data-platform/repo`: `sudo bash infra/oracle/bootstrap.sh`, que repite `tailscale up` si el nodo no tiene la sesión iniciada; abrir el enlace que imprime. Para evitar la caducidad, en la consola de Tailscale, «Machines» → la VM → «Disable key expiry» | `Bootstrap completo…` y, en `--check`, `BackendState: Running` |
+| Tailscale caído | Se opera por SSH, que no depende de Tailscale | `ssh ubuntu@<ip-pública> true` sale 0 |
+| La instancia está detenida | Consola de Oracle Cloud: «Start» en la página de la instancia y comprobación de §10.11 | «Running» y `RESULTADO: OK` |
+
+La consola serie exige que la VM tenga un usuario con contraseña; si no lo tiene, el último recurso es reconstruir la VM desde esta sección, con los respaldos de `data/backups` copiados antes fuera de ella.
+
+### 10.15 Grupo `docker`
+
+`bootstrap.sh` añade a `ubuntu` al grupo `docker`, para que la operación diaria y las comprobaciones de este runbook usen Docker sin `sudo`. Pertenecer al grupo `docker` equivale a ser `root` en la VM: quien lo tiene puede montar cualquier carpeta del sistema en un contenedor. Por eso solo el operador pertenece a él, la VM no tiene otros usuarios con acceso SSH y la llave SSH del operador se trata como una credencial de administrador. Comprobación, en la terminal SSH de la VM: `getent group docker`. Salida esperada: `docker:x:<gid>:ubuntu`.
