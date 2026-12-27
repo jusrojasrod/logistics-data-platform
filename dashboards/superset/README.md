@@ -56,7 +56,7 @@ El dataset `fact_shipments` fija `cache_timeout: -1` (`CACHE_DISABLED_TIMEOUT` e
 
 ## Usuarios de prueba
 
-`roles.yaml` declara seis usuarios locales para comprobar la matriz y la RLS:
+`roles.yaml` declara seis usuarios para comprobar la matriz y la RLS, en local y en producción:
 
 | Usuario | Rol |
 |---|---|
@@ -94,9 +94,9 @@ bash scripts/import_superset.sh --access-check
 
 Revisa roles, usuarios, matriz y RLS, evalúa la cláusula ya renderizada para cada usuario carrier (filas propias mayores que cero y ninguna fila de otro carrier), consulta la API HTTP de Superset (`/api/v1/security/login` y `/api/v1/chart/data`) en los dos órdenes de usuarios para comprobar que cada carrier recibe solo su `carrier_key` y confirma que las columnas de los datasets existen.
 
-## Exposición local
+## Exposición
 
-Superset solo escucha en `127.0.0.1:8088` (puerto `SUPERSET_PORT`). Este corte no publica la instancia: no hay túnel, hostname público ni control de acceso externo.
+Superset solo escucha en `127.0.0.1:8088` (puerto `SUPERSET_PORT`), en local y en producción. En producción el acceso es privado, por Tailscale con HTTPS y solo desde los dispositivos autorizados de la tailnet: no hay puertos ni hostname públicos ([`07_runbook.md`](../../docs/07_runbook.md) §10.9). Los seis usuarios de prueba existen también allí, con la contraseña aleatoria que genera `infra/oracle/init_env.sh` (§10.10).
 
 ## Bundle y credenciales
 

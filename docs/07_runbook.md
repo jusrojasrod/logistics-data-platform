@@ -819,16 +819,48 @@ python3 -m venv .venv && .venv/bin/pip install -e .
 
 Salida esperada: termina con `Successfully installed …` y salida 0.
 
-Datos del perfil `demo` y una ejecución correcta de cada DAG del pipeline, con `<fecha ISO>` la fecha del día (por ejemplo, `2027-01-04`):
+Datos del perfil `demo` y una ejecución correcta de cada pieza del pipeline, en este orden y sin pasar al siguiente paso si uno falla (se diagnostica con §3). `<fecha ISO>` es la fecha del día (por ejemplo, `2027-01-04`). Todos los bloques van en la terminal SSH de la VM, carpeta `~/logistics-data-platform/repo`.
+
+**1. Datos e ingesta.** Crean las tablas de `raw` y `meta` que leen los modelos:
 
 ```bash
 bash scripts/seed_db.sh demo </dev/null; echo "seed rc=$?"
-for d in dag_ingest_batch dag_ingest_apis dag_governance_quality dag_archive_raw dag_backup_postgres; do docker exec nexora-airflow-scheduler airflow dags test "$d" <fecha ISO> </dev/null; echo "$d rc=$?"; done
+for d in dag_ingest_batch dag_ingest_apis; do docker exec nexora-airflow-scheduler airflow dags test "$d" <fecha ISO> </dev/null; echo "$d rc=$?"; done
 ```
 
-Salida esperada: `seed rc=0` y una línea `<dag> rc=0` por cada DAG. Si alguno falla, se diagnostica con §3 antes de seguir.
+Salida esperada: `seed rc=0`, `dag_ingest_batch rc=0` y `dag_ingest_apis rc=0`.
 
-Respaldo y restauración de prueba (§6.3 y §6.4):
+**2. Construcción de `core` y `marts`.** Ningún DAG ejecuta dbt: se lanza a mano, dentro del contenedor del scheduler, cuya imagen trae `dbt-postgres`. La contraseña pasa por el entorno, solo por nombre:
+
+```bash
+export POSTGRES_PASSWORD="$(sed -n 's/^POSTGRES_PASSWORD=//p' .env | tail -n 1)"
+for c in deps build; do docker exec -w /opt/airflow -e POSTGRES_HOST=postgres -e POSTGRES_PASSWORD nexora-airflow-scheduler dbt "$c" --project-dir dbt --profiles-dir dbt </dev/null; echo "dbt $c rc=$?"; done
+unset POSTGRES_PASSWORD
+for t in core.fact_shipments marts.mart_operations marts.mart_commercial marts.mart_governance; do echo "$t $(docker exec nexora-postgres psql -U nexora -d nexora -At -c "select count(*) from $t" </dev/null)"; done
+git status --short
+```
+
+Salida esperada: `dbt deps rc=0`; una línea `Done.` con `ERROR=0` y `dbt build rc=0` (los `WARN` se anotan en la tabla de medidas); las cuatro tablas con un conteo mayor que 0; y `git status --short` sin líneas.
+
+**3. Gobierno y archivo.** `dag_governance_quality` necesita `core`, `marts` y el manifiesto de dbt del paso 2:
+
+```bash
+for d in dag_governance_quality dag_archive_raw; do docker exec nexora-airflow-scheduler airflow dags test "$d" <fecha ISO> </dev/null; echo "$d rc=$?"; done
+```
+
+Salida esperada: `dag_governance_quality rc=0` y `dag_archive_raw rc=0`.
+
+**4. Dashboards.** Antes del respaldo, para que `superset.dump` ya los incluya:
+
+```bash
+bash scripts/import_superset.sh </dev/null; echo "import rc=$?"
+docker exec nexora-postgres psql -U nexora -d superset -At -c "select slug, published from dashboards order by slug" </dev/null
+docker exec nexora-superset test ! -e /tmp/nexora_dashboards_import.zip </dev/null && echo sin-bundle
+```
+
+Salida esperada: cuatro líneas `Verificado dashboard: …` y `Accesos aplicados y objetos verificados por uuid`; `import rc=0`; `commercial-profitability|t`, `data-quality|t`, `my-operations|t` y `operations-overview|t`; y `sin-bundle`.
+
+**5. Respaldo y restauración de prueba** (§6.3 y §6.4):
 
 ```bash
 docker exec nexora-airflow-scheduler airflow dags test dag_backup_postgres <fecha ISO>; echo "rc=$?"
@@ -840,9 +872,47 @@ mkdir -p data/restore-tmp && TMPDIR=$PWD/data/restore-tmp bash scripts/restore_b
 
 Salida esperada: `rc=0`; `700 ubuntu` en `data/backups` y en la carpeta del respaldo, y `600 ubuntu` en los tres volcados y los dos manifiestos; `airflow.dump: OK`, `nexora.dump: OK` y `superset.dump: OK`; la tabla de conteos con origen y restaurado iguales y `restore rc=0`. Después, el dimensionado del disco con el método de §6.6.
 
+#### Usuarios `bi_*`
+
+La importación crea seis usuarios de prueba (`bi_operations`, `bi_commercial`, `bi_finance`, `bi_governance`, `bi_carrier_alpha` y `bi_carrier_beta`), que en producción comprueban la matriz de roles y la RLS. Comparten la contraseña aleatoria que `init_env.sh` escribe en `SUPERSET_BI_TEST_PASSWORD` (§10.7) y, como el resto de Superset, solo se alcanzan por la tailnet (§10.9).
+
+**Cambiar `SUPERSET_BI_TEST_PASSWORD` en `.env` no rota la contraseña:** la importación solo la fija al crear cada usuario. Además, la siguiente importación falla, porque su comprobación HTTP entra con el valor nuevo. Para rotarla se edita el valor en `.env` y se restablece ese mismo valor en los seis usuarios, desde la interfaz de Superset como administrador o en la terminal SSH de la VM, carpeta `~/logistics-data-platform/repo`:
+
+```bash
+for u in bi_operations bi_commercial bi_finance bi_governance bi_carrier_alpha bi_carrier_beta; do docker exec -it nexora-superset superset fab reset-password --username "$u"; done
+```
+
+El comando pide la contraseña dos veces por usuario, sin eco; no se usa `--password`, que la dejaría en la línea de comandos. Salida esperada: `User <usuario> reseted.` por cada uno. Para comprobarlo se repite el paso 4, con `import rc=0`.
+
+#### Actualización de los dashboards
+
+Los dashboards no se actualizan a diario: muestran la última construcción manual de `core` y `marts`. Para actualizarlos se repite el bloque del paso 2, en la misma terminal y carpeta y con la misma salida esperada; no hace falta volver a importar los dashboards. En la VM todo `dbt build`, también los `dbt build --select <modelo>+` de §4 y §5.3, se lanza así, dentro del contenedor: el `.venv` del anfitrión no incluye dbt.
+
+Efectos de no reconstruir, porque `dag_governance_quality` corre a diario y mide la frescura sobre `core`:
+
+- DQ-006a (batch, 26 h) y DQ-006b (API, 2 h) quedan incumplidas, con una alerta diaria cada una (§5.3), y bajan el DQ Score y el «Cumplimiento de SLO».
+- El KPI 26 no cambia: ninguna de las dos reglas hace fallar el DAG.
+- Reconstruir corrige DQ-006b si la ingesta de APIs es reciente. DQ-006a sigue incumplida mientras la fuente batch no tenga filas nuevas: `ingested_at` es la fecha de carga en `raw`, no la de construcción.
+
+Durante la ventana de medición de §8.1 no se reconstruye. Si es imprescindible, se anota en la tabla de incidencias de §8.2: no reinicia la ventana, pero añade carga y puede sesgar los p95.
+
+#### Medidas
+
+Ensayo local del paso 2 el 2026-12-27 (UTC), en el equipo de desarrollo y sobre los datos ya cargados en su base; no son medidas de la VM:
+
+| Medida local | Valor | Fecha |
+|---|---|---|
+| Pico de memoria anónima del contenedor `nexora-airflow-scheduler` durante `dbt deps` y `dbt build` (`anon` de `memory.stat`, 139 muestras cada 0,5 s) | 470937600 B (≈ 449 MiB; el límite en la VM es 1280 MiB), sin `oom_kill` | 2026-12-27 |
+| Duración de `dbt build` | 62,59 s | 2026-12-27 |
+| Resultado de `dbt build` (dbt 1.13.0-b1, el de la imagen local) | `PASS=417 WARN=15 ERROR=0 SKIP=0 TOTAL=432`: 3 avisos de frescura (DQ-006a), 1 de respuesta a ofertas y 11 de claves sin correspondencia | 2026-12-27 |
+
+El pico incluye el propio scheduler y excluye la caché de disco. En la VM:
+
 | Medida en la VM | Valor | Fecha |
 |---|---|---|
 | Duración de `seed_db.sh demo` | por medir | por medir |
+| Duración de `dbt build` y avisos (`WARN`) | por medir | por medir |
+| Duración de la importación de los dashboards | por medir | por medir |
 | Duración del respaldo y de la restauración | por medir | por medir |
 
 ### 10.11 Reinicio de la VM y comprobación
