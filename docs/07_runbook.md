@@ -830,7 +830,15 @@ for d in dag_ingest_batch dag_ingest_apis; do docker exec nexora-airflow-schedul
 
 Salida esperada: `seed rc=0`, `dag_ingest_batch rc=0` y `dag_ingest_apis rc=0`.
 
-**2. Construcción de `core` y `marts`.** Ningún DAG ejecuta dbt: se lanza a mano, dentro del contenedor del scheduler, cuya imagen trae `dbt-postgres`. La contraseña pasa por el entorno, solo por nombre:
+**2. Construcción de `core` y `marts`.** Ningún DAG ejecuta dbt: se lanza a mano, dentro del contenedor del scheduler, cuya imagen trae dbt 1.12.8, fijado en `infra/airflow/requirements.txt`. Primero se comprueba la versión:
+
+```bash
+docker exec nexora-airflow-scheduler dbt --version </dev/null
+```
+
+Salida esperada: `installed: 1.12.8` en el apartado `Core`. Con otra versión no se sigue: se reconstruye la imagen con el `requirements.txt` del repositorio (§10.13).
+
+La contraseña pasa por el entorno, solo por nombre:
 
 ```bash
 export POSTGRES_PASSWORD="$(sed -n 's/^POSTGRES_PASSWORD=//p' .env | tail -n 1)"
@@ -902,9 +910,9 @@ Ensayo local del paso 2 el 2026-12-27 (UTC), en el equipo de desarrollo y sobre 
 
 | Medida local | Valor | Fecha |
 |---|---|---|
-| Pico de memoria anónima del contenedor `nexora-airflow-scheduler` durante `dbt deps` y `dbt build` (`anon` de `memory.stat`, 139 muestras cada 0,5 s) | 470937600 B (≈ 449 MiB; el límite en la VM es 1280 MiB), sin `oom_kill` | 2026-12-27 |
-| Duración de `dbt build` | 62,59 s | 2026-12-27 |
-| Resultado de `dbt build` (dbt 1.13.0-b1, el de la imagen local) | `PASS=417 WARN=15 ERROR=0 SKIP=0 TOTAL=432`: 3 avisos de frescura (DQ-006a), 1 de respuesta a ofertas y 11 de claves sin correspondencia | 2026-12-27 |
+| Pico de memoria anónima del contenedor `nexora-airflow-scheduler` durante `dbt deps` y `dbt build` (`anon` de `memory.stat`, 135 muestras cada 0,5 s) | 463536128 B (≈ 442 MiB; el límite en la VM es 1280 MiB), sin `oom_kill` | 2026-12-27 |
+| Duración de `dbt build` (dbt 1.12.8) | 59,90 s | 2026-12-27 |
+| Resultado de `dbt build` (dbt 1.12.8, el fijado en la imagen) | `PASS=417 WARN=15 ERROR=0 SKIP=0 TOTAL=432`: 3 avisos de frescura (DQ-006a), 1 de respuesta a ofertas y 11 de claves sin correspondencia | 2026-12-27 |
 
 El pico incluye el propio scheduler y excluye la caché de disco. En la VM:
 
