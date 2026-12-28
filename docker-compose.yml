@@ -14,6 +14,8 @@ x-airflow-common: &airflow-common
     AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:${AIRFLOW_PASSWORD:-airflow_dev}@postgres:5432/airflow
     AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW_FERNET_KEY:-}
     AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW_JWT_SECRET:-change-me-in-local}
+    # Las tareas programadas hablan con la API de ejecución, que está en otro contenedor.
+    AIRFLOW__CORE__EXECUTION_API_SERVER_URL: http://airflow-api-server:8080/execution/
     AIRFLOW__SCHEDULER__DAG_DIR_LIST_INTERVAL: "30"
     PYTHONPATH: /opt/airflow/src
     NEXORA_PG_DSN: postgresql://etl_writer:${ETL_WRITER_PASSWORD:-etl_writer_dev}@postgres:5432/nexora
