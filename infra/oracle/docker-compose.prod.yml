@@ -47,6 +47,9 @@ services:
   airflow-scheduler:
     mem_limit: 1280m
     restart: unless-stopped
+    environment:
+      # Menos procesos en espera: cada uno ocupa memoria aunque no ejecute nada.
+      AIRFLOW__CORE__PARALLELISM: "8"
     healthcheck:
       <<: *airflow-job-healthcheck
       test: ["CMD-SHELL", "airflow jobs check --job-type SchedulerJob --local || exit 1"]

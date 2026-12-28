@@ -101,18 +101,35 @@ Son medidas locales; cambian con el equipo y el volumen de datos.
 | Tarea falla por conexión | Variables de entorno del contenedor | Verificar DSN y salud de Postgres |
 | No hay datos nuevos | `meta.batch_watermarks` frente a `max(updated_at)` de `tms.<tabla>` (§4.1) | Si `tms` no tiene filas posteriores al watermark, falta publicar; si las tiene, ejecutar de nuevo la extracción |
 | Los dashboards no reflejan lo último de `raw` | Última fila de `dag_build_marts` en `meta.pipeline_runs` (§2.1) | Corregir la causa y relanzar la construcción |
-| dbt falla con `must be owner of` | Dueño de la tabla o vista: tiene que ser `etl_writer` | `make db-grants` le pasa los objetos de dbt; después, relanzar (§2.1) |
+| dbt falla con `must be owner of` | Dueño de la tabla o vista: tiene que ser `etl_writer` | `make db-grants` le pasa los objetos de dbt; después, relanzar (§2.1). En la VM no hay `make`: comandos debajo de esta tabla |
 | Cuarentena crece | `select rule_id, count(*) from quarantine.*` | Identificar regla y fuente |
 | Dashboard lento | `pg_stat_statements` | Revisar consulta y caché |
 | Superset no arranca | `docker compose logs superset` | Migración pendiente o secreto vacío |
+
+**`must be owner of` en la VM.** Lo mismo que `make db-grants`, y su comprobación. Terminal SSH de la VM, carpeta `~/logistics-data-platform/repo`:
+
+```bash
+docker exec -i nexora-postgres psql -U nexora -d nexora -v ON_ERROR_STOP=1 < infra/postgres/init/05_grants.sql; echo "grants rc=$?"
+docker exec nexora-postgres psql -U nexora -d nexora -At -c "select count(*) from pg_class c join pg_namespace n on n.oid = c.relnamespace where c.relkind in ('r', 'v') and pg_get_userbyid(c.relowner) <> 'etl_writer' and (n.nspname in ('stg', 'quarantine', 'core', 'marts') or (n.nspname = 'meta' and c.relname in ('kpi_targets', 'dq_rules', 'access_matrix')))" </dev/null
+```
+
+Salida esperada: `grants rc=0` y `0`. Después se relanza la construcción (§2.1).
 
 ## 4. Reproceso
 
 1. Identificar la ventana afectada.
 2. Reejecutar la ingesta: la extracción de `tms` continúa desde el watermark de cada tabla (§4.1) y los archivos ERP y CRM se deciden por su hash (§4.2).
-3. Reconstruir. Para todo el proyecto, relanzar `dag_build_marts` (§2.1). Para un modelo y lo que depende de él, con `.env` cargado como en §2.1: `.venv/bin/dbt build --project-dir dbt --profiles-dir dbt --select <modelo>+`.
+3. Reconstruir. Para todo el proyecto, relanzar `dag_build_marts` (§2.1). Para un modelo y lo que depende de él, con `.env` cargado como en §2.1: `.venv/bin/dbt build --project-dir dbt --profiles-dir dbt --select <modelo>+`. En la VM, el comando de debajo de esta lista.
 4. Verificar conteos contra la fuente.
 5. Registrar el incidente y la causa.
+
+**Un modelo en la VM (paso 3).** El `.venv` de la VM no trae dbt, así que se lanza dentro del contenedor, sin otra construcción en marcha. Terminal SSH de la VM, carpeta `~/logistics-data-platform/repo`:
+
+```bash
+docker exec nexora-airflow-scheduler dbt build --project-dir /opt/airflow/dbt --profiles-dir /opt/airflow/dbt --select '<modelo>+' </dev/null; echo "dbt build rc=$?"
+```
+
+Salida esperada: `Done.` con `ERROR=0` y `dbt build rc=0`. Conecta como `etl_writer` con las variables del contenedor, así que no hay que cargar `.env`. Necesita `dbt/dbt_packages`, que instala la primera ejecución de `dag_build_marts`.
 
 Las dos vías son idempotentes: la extracción de `tms` por watermark y la carga de archivos por hash registrado en `meta.ingested_files`. Repetir una ingesta sin cambios en la fuente no inserta filas. `raw` es append-only: nada de lo que sigue borra filas de `raw`.
 
@@ -289,7 +306,7 @@ ls data/archive/YYYY-MM/
 
 ### 5.2 Restauración de prueba
 
-La restauración de prueba escribe en el esquema `archive_restore`, cuyo dueño es `etl_writer`. Lo crea de forma idempotente `make db-grants` (`infra/postgres/init/05_grants.sql`), sin conceder `CREATE` sobre la base. En un volumen nuevo lo crea el init de PostgreSQL. Antes de restaurar, comprobar que existe con ese dueño:
+La restauración de prueba escribe en el esquema `archive_restore`, cuyo dueño es `etl_writer`. Lo crea de forma idempotente `make db-grants` (`infra/postgres/init/05_grants.sql`), sin conceder `CREATE` sobre la base. En la VM no hay `make`: se usa el comando equivalente de §3. En un volumen nuevo lo crea el init de PostgreSQL. Antes de restaurar, comprobar que existe con ese dueño:
 
 ```bash
 make db-grants
@@ -471,16 +488,23 @@ Son mediciones de una sola ejecución con los datos sintéticos locales; cambian
 
 #### Dimensionado del disco en la VM de producción
 
-La VM (§10) necesita espacio libre para tres cosas a la vez: los respaldos retenidos, el SQL temporal de una restauración de prueba y la base `nexora_restore_check` restaurada. La estimación sale de las mediciones locales de la tabla anterior, no de la VM:
+La VM (§10) necesita espacio libre para cuatro cosas a la vez: los respaldos retenidos, el SQL temporal de una restauración de prueba, la base `nexora_restore_check` restaurada y las respuestas de la API que se guardan durante la ventana de 7 días (§8.1). La estimación sale de mediciones locales, no de la VM:
 
 | Concepto | Cálculo | Estimación |
 |---|---|---|
 | Respaldos retenidos | 5 carpetas semanales en 30 días × 103884993 B | ≈ 0,52 GB (519424965 B) |
 | SQL temporal de la restauración | Medida local del SQL generado | ≈ 1,13 GB (1132332796 B) |
 | Base restaurada | Medida local de `nexora_restore_check` | ≈ 1,29 GB (1287721443 B) |
-| Total | Suma de las tres | ≈ 2,94 GB (2939479204 B) |
+| `raw.api_payloads` en 7 días | 168 ingestas horarias × 28270592 B por ingesta, con índices | ≈ 4,75 GB (4749459456 B) |
+| Total | Suma de las cuatro | ≈ 7,69 GB (7688938660 B) |
 
 Cada respaldo manual (§6.3) suma otra carpeta hasta que la retención la borra. La estimación es válida mientras `nexora` tenga un tamaño parecido al local; con otro volumen de datos se recalcula con el mismo método.
+
+**`raw.api_payloads` crece sin límite.** `dag_ingest_apis` guarda cada hora una copia entera de las respuestas y nada las borra. Con datos iguales a los locales serían unos 248 GB en un año, más que el disco de 200 GB, que se llenaría en unos 9 meses como mucho. Hay que decidir cuánto se conserva de esa colección antes de que pasen 6 meses desde la apertura de la ventana:
+
+| Dato | Valor |
+|---|---|
+| Fecha límite de la retención de `raw.api_payloads` (apertura de §8.1 + 6 meses) | por anotar al abrir la ventana |
 
 Método en la VM, en la terminal SSH de la VM y la carpeta `~/logistics-data-platform/repo`, justo después de un respaldo y una restauración de prueba (§10.10):
 
@@ -488,10 +512,12 @@ Método en la VM, en la terminal SSH de la VM y la carpeta `~/logistics-data-pla
 df -B1 --output=avail . /var/lib/docker
 du -sb "data/backups/$(ls -1 data/backups | grep -E '^[0-9]{8}T[0-9]{6}Z$' | sort | tail -1)"
 docker exec nexora-postgres psql -U nexora -d nexora -At -c "select pg_database_size('nexora'), pg_database_size('nexora_restore_check')"
+docker exec nexora-mongo du -sb /data/db
 ```
 
 - `df` imprime una cabecera `Avail` y, por ruta, los bytes libres: la del checkout (respaldos y SQL temporal en `data/restore-tmp`) y la de Docker (la base restaurada vive en el volumen de PostgreSQL). Si las dos rutas están en el mismo disco, imprimen el mismo valor y la estimación completa se compara con él; si no, cada parte con la suya.
 - `du -sb` da el tamaño real de la carpeta del último respaldo y `pg_database_size` el de las dos bases.
+- `du -sb /data/db` da el tamaño de toda la MongoDB, con `raw.api_payloads` como parte principal. Repetirlo días después muestra su crecimiento real.
 - Criterio: el espacio libre tiene que cubrir el total estimado. Si no lo cubre, no se sigue con la activación de los DAGs (§10.12) hasta resolverlo.
 
 Valores en la VM:
@@ -501,6 +527,7 @@ Valores en la VM:
 | Espacio libre (`df`) | por medir | por medir | por medir |
 | Carpeta del último respaldo (`du -sb`) | por medir | por medir | por medir |
 | `nexora` y `nexora_restore_check` (`pg_database_size`) | por medir | por medir | por medir |
+| MongoDB (`du -sb /data/db`) | por medir | por medir | por medir |
 
 ## 7. Seguridad operativa
 
@@ -590,26 +617,26 @@ tail -n 2 ~/nexora-usage/usage.csv
 
 Salida esperada: dos líneas de 15 campos separados por comas, la primera con una hora UTC (`AAAA-MM-DDTHH:MM:SSZ`) de hace menos de dos minutos.
 
-**Apertura y cierre.** La ventana abre en la primera hora UTC completa tras despausar el último de los cinco DAGs del pipeline (si fue a las 10:17:42Z, abre a las 11:00:00Z) y cierra 7 días después. El mismo bloque que despausa calcula las dos horas (§10.12), así que entre el último `unpause` y el cálculo no puede pasar una hora en punto. Una ejecución que lance el propio `unpause` queda fuera de la ventana.
+**Apertura y cierre.** La ventana abre en la primera hora UTC completa tras terminar bien la ejecución que crea el último de los seis `unpause` (si termina a las 10:17:42Z, abre a las 11:00:00Z) y cierra 7 días después. El mismo bloque que despausa calcula las dos horas (§10.12). Las ejecuciones que lanzan los propios `unpause` empiezan antes de la apertura y quedan fuera de la ventana.
 
 **Al abrir se anota** (en la terminal SSH de la VM, carpeta `~/logistics-data-platform/repo`):
 
 ```bash
 git rev-parse HEAD
 docker inspect -f '{{.Name}} {{.Created}} {{.State.StartedAt}}' $(docker ps -q)
-for d in dag_ingest_batch dag_ingest_apis dag_governance_quality dag_archive_raw dag_backup_postgres; do docker exec nexora-airflow-scheduler airflow dags list-runs "$d" -o plain | awk '$1 ~ /^dag_/'; done
+for d in dag_ingest_batch dag_ingest_apis dag_build_marts dag_governance_quality dag_archive_raw dag_backup_postgres; do docker exec nexora-airflow-scheduler airflow dags list-runs "$d" -o plain | awk '$1 ~ /^dag_/'; done
 ```
 
 Salida esperada: el commit desplegado; una línea por contenedor con su nombre, `Created` y `StartedAt`; y, por DAG, la cabecera y todas sus ejecuciones (el `awk` quita el aviso de configuración que Airflow imprime por la salida estándar).
 
 | Dato de la apertura | Valor |
 |---|---|
-| Último `unpause` | por medir |
+| `ultimo_fin`: fin de la última ejecución creada al despausar | por medir |
 | Apertura | por medir |
 | Cierre | por medir |
 | Commit desplegado | por medir |
 | `Created` y `StartedAt` de cada contenedor | por medir |
-| Ejecuciones creadas al despausar | por verificar: se anota si `unpause` lanza una ejecución del intervalo más reciente |
+| Ejecuciones creadas al despausar, y repetidas si las hubo | por medir: se espera una por DAG (§10.12) |
 
 **Durante la ventana** no se despliega código ni se recrean contenedores, y no se lanzan DAGs a mano; si ocurre, se anota aquí con su hora. Las ejecuciones manuales no cuentan en el KPI 26, que solo toma `run_type = 'scheduled'`. Un fallo de una ejecución programada sí cuenta: es el dato.
 
@@ -932,7 +959,7 @@ for d in dag_ingest_batch dag_ingest_apis; do docker exec nexora-airflow-schedul
 
 Salida esperada: `seed rc=0`, `dag_ingest_batch rc=0` y `dag_ingest_apis rc=0`.
 
-**2. Construcción de `core` y `marts`.** Ningún DAG ejecuta dbt: se lanza a mano, dentro del contenedor del scheduler, cuya imagen trae dbt 1.12.8, fijado en `infra/airflow/requirements.txt`. Primero se comprueba la versión:
+**2. Construcción de `core` y `marts`.** La hace `dag_build_marts` (§2.1), que en la primera ejecución también carga la API en `raw.api_items`. Primero se comprueba la versión de dbt de la imagen, fijada en `infra/airflow/requirements.txt`:
 
 ```bash
 docker exec nexora-airflow-scheduler dbt --version </dev/null
@@ -940,17 +967,28 @@ docker exec nexora-airflow-scheduler dbt --version </dev/null
 
 Salida esperada: `installed: 1.12.8` en el apartado `Core`. Con otra versión no se sigue: se reconstruye la imagen con el `requirements.txt` del repositorio (§10.13).
 
-La contraseña pasa por el entorno, solo por nombre:
+Construcción y comprobaciones:
 
 ```bash
-export POSTGRES_PASSWORD="$(sed -n 's/^POSTGRES_PASSWORD=//p' .env | tail -n 1)"
-for c in deps build; do docker exec -w /opt/airflow -e POSTGRES_HOST=postgres -e POSTGRES_PASSWORD nexora-airflow-scheduler dbt "$c" --project-dir dbt --profiles-dir dbt </dev/null; echo "dbt $c rc=$?"; done
-unset POSTGRES_PASSWORD
-for t in core.fact_shipments marts.mart_operations marts.mart_commercial marts.mart_governance; do echo "$t $(docker exec nexora-postgres psql -U nexora -d nexora -At -c "select count(*) from $t" </dev/null)"; done
+docker exec nexora-airflow-scheduler airflow dags test dag_build_marts <fecha ISO> </dev/null > /tmp/build.log 2>&1; echo "dag_build_marts rc=$?"
+grep -oE 'Done\. PASS.*TOTAL=[0-9]+' /tmp/build.log
+docker exec nexora-postgres psql -U nexora -d nexora -v ON_ERROR_STOP=1 -At -c "select count(*), count(distinct dataset_name) from raw.api_items" </dev/null
+for t in core.fact_shipments marts.mart_operations marts.mart_commercial marts.mart_governance; do echo "$t $(docker exec nexora-postgres psql -U nexora -d nexora -v ON_ERROR_STOP=1 -At -c "select count(*) from $t" </dev/null)"; done
+docker exec nexora-postgres psql -U nexora -d nexora -v ON_ERROR_STOP=1 -At -c "select count(*) from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname in ('stg', 'quarantine', 'core', 'marts') and c.relkind in ('r', 'v') and pg_get_userbyid(c.relowner) <> 'etl_writer'" </dev/null
+.venv/bin/python scripts/check_access_matrix.py </dev/null; echo "accesos rc=$?"
+docker exec nexora-airflow-scheduler grep '^oom_kill ' /sys/fs/cgroup/memory.events </dev/null
 git status --short
 ```
 
-Salida esperada: `dbt deps rc=0`; una línea `Done.` con `ERROR=0` y `dbt build rc=0` (los `WARN` se anotan en la tabla de medidas); las cuatro tablas con un conteo mayor que 0; y `git status --short` sin líneas.
+Salida esperada, en este orden:
+
+- `dag_build_marts rc=0` y una línea `Done.` con `ERROR=0` y `TOTAL=432`. Los `WARN` se anotan en la tabla de medidas. Si falla con `sin ejecución ok:`, falta la ingesta de APIs del paso 1;
+- `568722|3`: elementos de la API y recursos cargados;
+- las tres tablas y la vista `mart_governance` con un conteo mayor que 0;
+- `0` relaciones de otro dueño que `etl_writer` y `accesos rc=0`;
+- `oom_kill 0` y `git status --short` sin líneas.
+
+El registro completo queda en `/tmp/build.log`.
 
 **3. Gobierno y archivo.** `dag_governance_quality` necesita `core`, `marts` y el manifiesto de dbt del paso 2:
 
@@ -996,32 +1034,49 @@ El comando pide la contraseña dos veces por usuario, sin eco; no se usa `--pass
 
 #### Actualización de los dashboards
 
-Los dashboards no se actualizan a diario: muestran la última construcción manual de `core` y `marts`. Para actualizarlos se repite el bloque del paso 2, en la misma terminal y carpeta y con la misma salida esperada; no hace falta volver a importar los dashboards. En la VM todo `dbt build`, también los `dbt build --select <modelo>+` de §4 y §5.3, se lanza así, dentro del contenedor: el `.venv` del anfitrión no incluye dbt.
+`dag_build_marts` reconstruye `core` y `marts` cada día a las 03:30, hora de Bogotá, y no hace falta volver a importar los dashboards. Con los datos fijos, las cifras de negocio no cambian de un día a otro; sí cambian las de gobierno (§2.1).
 
-Efectos de no reconstruir, porque `dag_governance_quality` corre a diario y mide la frescura sobre `core`:
+Las alertas diarias que quedan son las de la tabla de §5.3. En particular, DQ-006a (batch, 26 h) y DQ-006b (API, 2 h) siguen incumplidas y bajan el DQ Score y el «Cumplimiento de SLO». Reconstruir no las corrige, porque miden la antigüedad de la ingesta y no la de la construcción:
 
-- DQ-006a (batch, 26 h) y DQ-006b (API, 2 h) quedan incumplidas, con una alerta diaria cada una (§5.3), y bajan el DQ Score y el «Cumplimiento de SLO».
-- El KPI 26 no cambia: ninguna de las dos reglas hace fallar el DAG.
-- Reconstruir corrige DQ-006b si la ingesta de APIs es reciente. DQ-006a sigue incumplida mientras la fuente batch no tenga filas nuevas: `ingested_at` es la fecha de carga en `raw`, no la de construcción.
+- los datos batch conservan la fecha de su carga en `raw` y no entran filas nuevas;
+- la API se expone sola únicamente la primera vez; las ingestas horarias posteriores no llegan a `core` (§4.3).
 
-Durante la ventana de medición de §8.1 no se reconstruye. Si es imprescindible, se anota en la tabla de incidencias de §8.2: no reinicia la ventana, pero añade carga y puede sesgar los p95.
+El KPI 26 no cambia: ninguna de las dos reglas hace fallar un DAG.
+
+Para relanzar la construcción completa se usan los dos comandos de §2.1, en la terminal SSH de la VM. Para un modelo y lo que depende de él, `dbt build --select` se lanza dentro del contenedor, porque el `.venv` del anfitrión no incluye dbt:
+
+```bash
+docker exec nexora-airflow-scheduler dbt build --project-dir /opt/airflow/dbt --profiles-dir /opt/airflow/dbt --select '<modelo>+' </dev/null; echo "dbt build rc=$?"
+```
+
+Salida esperada: `Done.` con `ERROR=0` y `dbt build rc=0`.
+
+Durante la ventana de medición de §8.1 no se construye a mano; la construcción diaria forma parte de lo que se mide. Si es imprescindible relanzar, se anota en la tabla de incidencias de §8.2: no reinicia la ventana, pero añade carga y puede sesgar los p95.
 
 #### Medidas
 
-Ensayo local del paso 2 el 2026-12-27 (UTC), en el equipo de desarrollo y sobre los datos ya cargados en su base; no son medidas de la VM:
+Prueba local del 2026-12-28, en el equipo de desarrollo y en un entorno separado; no son medidas de la VM. El scheduler ejecutó los DAGs, lanzados a la vez con `airflow dags trigger <dag>`, y todos terminaron en `success`, con `oom_kill 0`:
 
-| Medida local | Valor | Fecha |
+| DAGs a la vez | Memoria anónima máxima | Duración de cada uno |
 |---|---|---|
-| Pico de memoria anónima del contenedor `nexora-airflow-scheduler` durante `dbt deps` y `dbt build` (`anon` de `memory.stat`, 135 muestras cada 0,5 s) | 463536128 B (≈ 442 MiB; el límite en la VM es 1280 MiB), sin `oom_kill` | 2026-12-27 |
-| Duración de `dbt build` (dbt 1.12.8) | 59,90 s | 2026-12-27 |
-| Resultado de `dbt build` (dbt 1.12.8, el fijado en la imagen) | `PASS=417 WARN=15 ERROR=0 SKIP=0 TOTAL=432`: 3 avisos de frescura (DQ-006a), 1 de respuesta a ofertas y 11 de claves sin correspondencia | 2026-12-27 |
+| `dag_ingest_batch` | 439111680 B | 1 s |
+| `dag_ingest_apis` | 604909568 B | 38 s |
+| `dag_build_marts` | 823046144 B | 67 s |
+| `dag_ingest_apis` y `dag_build_marts` | 874987520 B | 42 s y 71 s |
+| `dag_ingest_apis` y `dag_governance_quality` | 738004992 B | 38 s y 4 s |
+| `dag_ingest_apis` y `dag_ingest_batch` | 721711104 B | 38 s y 1 s |
+| `dag_ingest_apis` y `dag_backup_postgres` | 815349760 B | 36 s y 12 s |
+| `dag_ingest_apis` y `dag_archive_raw` | 793485312 B | 37 s y 2 s |
 
-El pico incluye el propio scheduler y excluye la caché de disco. En la VM:
+- **Origen de la memoria:** campo `anon` de `memory.stat` del contenedor del scheduler, leído cada 0,5 s. Incluye el propio scheduler y excluye la caché de disco.
+- **Condiciones:** una ejecución de cada caso, con el scheduler limitado a 1280 MiB (1342177280 B) sin swap, con el healthcheck de producción y `AIRFLOW__CORE__PARALLELISM: "8"`. Los datos `demo` ya estaban cargados, así que el batch no encontró filas nuevas, y no había particiones que archivar.
+- **Diferencia con la VM:** la ingesta usó páginas de 1000 elementos y hasta 200 peticiones por segundo. Los valores predeterminados, que son los de la VM, son 200 y 5, así que allí `dag_ingest_apis` tarda más y coincide más tiempo con los demás.
+- **Por qué `PARALLELISM` es 8 en producción:** con el valor predeterminado de Airflow, 32, `dag_ingest_apis` y `dag_build_marts` a la vez llegaron a 1227300864 B. Terminaron bien, pero no dejaban sitio para el healthcheck, que ocupa unos 149 MiB. Con 32 también se midió `dag_build_marts` con la primera carga de la API: 1049628672 B y 100 s.
 
 | Medida en la VM | Valor | Fecha |
 |---|---|---|
 | Duración de `seed_db.sh demo` | por medir | por medir |
-| Duración de `dbt build` y avisos (`WARN`) | por medir | por medir |
+| Duración de `dag_build_marts` y avisos (`WARN`) de dbt | por medir | por medir |
 | Duración de la importación de los dashboards | por medir | por medir |
 | Duración del respaldo y de la restauración | por medir | por medir |
 
@@ -1056,20 +1111,67 @@ Si algo no vuelve solo, no se despausan los DAGs: se corrige en `bootstrap.sh` o
 
 ### 10.12 Activación de los DAGs y apertura de la ventana
 
-Los cinco DAGs del pipeline nacen pausados y sin catchup. Se despausan por CLI, tras las ejecuciones correctas de §10.10 y el reinicio de §10.11. `dag_smoke` no tiene programación y sigue pausado.
+Los seis DAGs del pipeline nacen pausados y sin catchup. Se despausan por CLI, tras las ejecuciones correctas de §10.10 y el reinicio de §10.11. `dag_smoke` no tiene programación y sigue pausado.
 
-Terminal SSH de la VM, carpeta `~/logistics-data-platform/repo`. El bloque despausa los cinco y, sin otra llamada a Airflow en medio, calcula la apertura y el cierre de la ventana (§8.1):
+Despausar un DAG lanza al momento la ejecución de su último horario vencido. En la prueba local del 2026-12-28 (§10.10), cada `unpause` creó una sola ejecución `scheduled` y las seis terminaron en `success`. Por eso se despausan de uno en uno, y cada uno espera a que termine la ejecución del anterior: los seis a la vez no respetarían el orden de los datos y podrían no caber en la memoria del scheduler.
+
+**1. Despausar.** Terminal SSH de la VM, carpeta `~/logistics-data-platform/repo`. Espera hasta 40 minutos por DAG. Si la sesión se corta, se repite: un DAG ya despausado no crea otra ejecución por repetirlo.
 
 ```bash
-for d in dag_ingest_batch dag_ingest_apis dag_governance_quality dag_archive_raw dag_backup_postgres; do docker exec nexora-airflow-scheduler airflow dags unpause "$d" </dev/null || echo "FALLO unpause $d"; done
+bash <<'EOF'
+runs() { docker exec nexora-postgres psql -U nexora -d airflow -At -c "select run_type, state from dag_run where dag_id = '$1' and run_type = 'scheduled' order by run_after desc limit 1" </dev/null; }
+for d in dag_ingest_batch dag_ingest_apis dag_build_marts dag_governance_quality dag_archive_raw dag_backup_postgres; do
+  docker exec nexora-airflow-scheduler airflow dags unpause "$d" </dev/null >/dev/null || { echo "FALLO unpause $d"; exit 1; }
+  for i in $(seq 240); do sleep 10; r=$(runs "$d"); case "$r" in *success|*failed) break ;; esac; done
+  echo "$d ${r:-sin-ejecucion}"
+  [ "$r" = 'scheduled|success' ] || { echo "FALLO $d"; exit 1; }
+done
 t=$(date -u +%s)
-echo "ultimo_unpause=$(date -u -d "@$t" +%Y-%m-%dT%H:%M:%SZ)"
+echo "ultimo_fin=$(date -u -d "@$t" +%Y-%m-%dT%H:%M:%SZ)"
 echo "apertura=$(date -u -d "@$(( (t / 3600 + 1) * 3600 ))" +%Y-%m-%dT%H:%M:%SZ)"
 echo "cierre=$(date -u -d "@$(( (t / 3600 + 1) * 3600 + 7 * 86400 ))" +%Y-%m-%dT%H:%M:%SZ)"
-docker exec nexora-airflow-scheduler airflow dags list -o plain </dev/null | awk '$1 ~ /^dag_/ {print $1, $4}'
+docker exec nexora-airflow-scheduler grep '^oom_kill ' /sys/fs/cgroup/memory.events </dev/null
+EOF
 ```
 
-Salida esperada: ninguna línea `FALLO`; `ultimo_unpause`, `apertura` (la hora completa siguiente) y `cierre` (apertura + 7 días) en ISO 8601; y `False` para los cinco DAGs del pipeline y `True` para `dag_smoke`. Justo después se anotan en §8.1 las dos horas, el commit, los contenedores y las ejecuciones que hayan creado los `unpause`, con el bloque «Al abrir se anota».
+Salida esperada: seis líneas `<dag> scheduled|success`; `ultimo_fin`, `apertura` (la hora completa siguiente) y `cierre` (apertura + 7 días) en ISO 8601; y `oom_kill 0`.
+
+**Si aparece `FALLO <dag>`,** los siguientes siguen pausados. Hay dos casos:
+
+- La ejecución sigue en `running` o `queued`: se agotó la espera. Se repite el bloque 1.
+- La ejecución está en `failed`: se corrige la causa con el registro de la tarea. Después se relanza esa misma ejecución con el bloque siguiente y se repite el bloque 1. Sin relanzarla, el bloque 1 volvería a leer `failed`.
+
+Relanzar solo la última ejecución programada de un DAG, con `<dag_id>` cambiado por su nombre:
+
+```bash
+bash <<'EOF'
+d='<dag_id>'
+last="select * from dag_run where dag_id = '$d' and run_type = 'scheduled' order by run_after desc limit 1"
+q() { docker exec nexora-postgres psql -U nexora -d airflow -At -c "$1" </dev/null; }
+f=$(q "select to_char(logical_date at time zone 'UTC', 'YYYY-MM-DD') || 'T' || to_char(logical_date at time zone 'UTC', 'HH24:MI:SS.US') || '+00:00' from ($last) r where state = 'failed'")
+if [ -n "$f" ]; then docker exec nexora-airflow-scheduler airflow tasks clear -y -s "$f" -e "$f" "$d" </dev/null; echo "clear rc=$?"; else echo "nada que repetir"; fi
+q "select run_id, run_type, state, clear_number from ($last) r"
+EOF
+```
+
+Salida esperada: `clear rc=0` y una fila `scheduled__…|scheduled|queued|1`, o ya `running`. Conserva su `run_id`, así que en `meta.pipeline_runs` queda una sola fila. No se lanza `airflow tasks clear` sin `-s` y `-e`: limpiaría todas las ejecuciones del DAG.
+
+**2. Estado de los DAGs.**
+
+```bash
+docker exec nexora-airflow-scheduler airflow dags list -o plain </dev/null | awk '$1 ~ /^dag_/ && $1 != "dag_id" {print $1, $4}'
+```
+
+Salida esperada: `False` para los seis DAGs del pipeline y `True` para `dag_smoke`. Justo después se anotan en §8.1 las dos horas, el commit, los contenedores y las ejecuciones que hayan creado los `unpause`, con el bloque «Al abrir se anota»; y en §6.6, la fecha límite de la retención de `raw.api_payloads`.
+
+**3. Primera construcción programada.** Se comprueba ahora y otra vez al día siguiente, después de las 04:00 de Bogotá:
+
+```bash
+docker exec nexora-postgres psql -U nexora -d nexora -v ON_ERROR_STOP=1 -At -c "select run_id, run_type, state, start_ts, end_ts from meta.pipeline_runs where dag_id = 'dag_build_marts' and run_type = 'scheduled' order by start_ts" </dev/null
+docker exec nexora-airflow-scheduler grep '^oom_kill ' /sys/fs/cgroup/memory.events </dev/null
+```
+
+Salida esperada: al menos una fila con `scheduled` y `success`; al día siguiente, otra que empieza a las 03:30 de Bogotá (08:30 UTC); y `oom_kill 0`.
 
 ### 10.13 Actualizaciones
 
