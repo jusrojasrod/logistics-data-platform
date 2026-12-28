@@ -4,7 +4,7 @@ Uso:
     python -m scripts.rehearsal.page
 
 Lee ``results.json``, ``phases.jsonl`` y ``captures.json`` y escribe ``index.html`` junto
-a las capturas, en ``site/``. No calcula indicadores: copia los valores del ensayo, también
+a las capturas, en ``site/``. No calcula indicadores: muestra los valores del ensayo, también
 los avisos de dbt y las reglas que no cumplen su umbral.
 
 Si falta un dato, una captura o una comprobación, sale con 1 y no deja ``index.html``.
@@ -19,6 +19,7 @@ import re
 import sys
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, datetime
+from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 from html import escape
 from pathlib import Path
 from typing import Any
@@ -109,6 +110,23 @@ def code(value: str) -> str:
 def number(value: int) -> str:
     """Entero con los miles separados por un espacio que no se parte."""
     return f"{int(value):,}".replace(",", "\u00a0")
+
+
+def decimal(value: object, *, percent: bool = True) -> str:
+    """Valor con dos decimales como máximo y sin ceros sobrantes.
+
+    Redondea siempre hacia el lado desfavorable, para que un valor que no cumple nunca
+    parezca cumplir: hacia abajo si conviene que sea alto (porcentajes y DQ Score) y hacia
+    arriba si conviene que sea bajo (recuentos de casos).
+    """
+    if value == NO_DATA:
+        return NO_DATA
+    exact = Decimal(str(value))
+    if not exact.is_finite():
+        raise PageError(f"valor de calidad no válido: {value}")
+    rounded = exact.quantize(Decimal("0.01"), rounding=ROUND_FLOOR if percent else ROUND_CEILING)
+    shown = f"{rounded:f}".rstrip("0").rstrip(".")
+    return "0" if shown == "-0" else shown
 
 
 def duration(seconds: float) -> str:
@@ -354,12 +372,13 @@ def _quality(results: Mapping[str, Any]) -> str:
     rows = []
     for rule in rules:
         result = rule_result(rule)
-        # El valor se copia tal como está guardado; el umbral dice si es un porcentaje.
-        percent = "\u00a0%" if str(rule["threshold"]).endswith("%") else ""
+        # El umbral dice si el valor es un porcentaje o un recuento.
+        percent = str(rule["threshold"]).endswith("%")
+        unit = "\u00a0%" if percent and rule["value"] != NO_DATA else ""
         rows.append(
             (
                 f"{text(rule['rule_id'])} · {code(rule['rule_name'])}",
-                text(rule["value"]) + (percent if rule["value"] != NO_DATA else ""),
+                text(decimal(rule["value"], percent=percent)) + unit,
                 text(rule["threshold"]),
                 f'<span class="{classes[result]}">{result}</span>',
                 number(rule["rows_evaluated"]),
@@ -369,10 +388,11 @@ def _quality(results: Mapping[str, Any]) -> str:
     headers = ("Regla", "Valor", "Umbral", "Resultado", "Filas evaluadas", "Fecha")
     return f"""<section id="calidad">
 <h2>Calidad de los datos</h2>
-<p>DQ Score: <strong>{text(score["value"])}</strong>, en una escala de 0 a 100. Medido el
+<p>DQ Score: <strong>{text(decimal(score["value"]))}</strong>, en una escala de 0 a 100. Medido el
 {text(score["measured_on"])} sobre {number(score["rows_evaluated"])} filas.</p>
 <p class="muted">Los datos sintéticos traen errores a propósito, para probar estas reglas. En las
-de frescura se cuentan tablas o fuentes en lugar de filas.</p>
+de frescura se cuentan tablas o fuentes en lugar de filas. Los valores se muestran con dos
+decimales como máximo, redondeados hacia el lado desfavorable; el resultado sale del valor exacto.</p>
 {table(headers, rows, (1, 2, 4))}
 </section>"""
 
@@ -487,7 +507,7 @@ def build(repo: str, work_dir: Path = WORK_DIR) -> Path:
         captures = _load(work_dir / "captures.json")
         images = _read_images(site, captures, results["run_id"])
         html = render(results, phases, images, captures["chrome"], repo)
-    except (KeyError, TypeError, ValueError, AttributeError) as error:
+    except (KeyError, TypeError, ValueError, AttributeError, ArithmeticError) as error:
         raise PageError(f"falta un dato o no es válido: {error!r}") from error
     check_html(html, repo)
     target.write_text(html, encoding="utf-8")

@@ -171,11 +171,11 @@ def test_unfavourable_results_are_shown(html: str) -> None:
     assert "1 de 3 reglas de calidad no cumplen su umbral</strong>: DQ-004." in html
     assert '<span class="bad">no cumple</span>' in html
     assert '<span class="unknown">sin dato</span>' in html
-    assert "97.3000\u00a0%" in html
+    assert "97.3\u00a0%" in html
 
 
 def test_score_has_its_date_and_rows_and_the_empty_chart_is_explained(html: str) -> None:
-    assert "<strong>80.0000</strong>" in html
+    assert "<strong>80</strong>" in html
     assert "2026-12-28 sobre 815\u00a0916 filas" in html
     assert html.count("«DQ Score (sin datos)» sale vacío a propósito") == 1
 
@@ -240,6 +240,8 @@ MISSING: dict[str, Change] = {
     "tabla-vacia": lambda r, p, c: r["counts"].update({TABLES[0]: 0}),
     "score": lambda r, p, c: r["quality"].update(score=None),
     "reglas": lambda r, p, c: r["quality"].update(rules=[]),
+    "valor-regla": lambda r, p, c: r["quality"]["rules"][0].update(value="alto"),
+    "valor-infinito": lambda r, p, c: r["quality"]["rules"][0].update(value="NaN"),
     "fecha-regla": lambda r, p, c: r["quality"]["rules"][0].update(measured_on=None),
     "fase": lambda r, p, c: p.pop(3),
     "fase-fallida": lambda r, p, c: p[-1].update(exit_code=1),
@@ -303,6 +305,57 @@ def test_repository_comes_from_github(monkeypatch: pytest.MonkeyPatch, tmp_path:
     monkeypatch.setenv("GITHUB_REPOSITORY", "example/platform")
     assert page.main([], work_dir=tmp_path) == 0
     assert REPO in (tmp_path / "site" / "index.html").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("value", "shown"),
+    [
+        # Valores del ensayo del 2026-12-28.
+        ("100.0000000000000000", "100"),
+        ("99.6653225806451613", "99.66"),
+        ("99.6633064516129032", "99.66"),
+        ("67.2364672364672365", "67.23"),
+        ("98.0189897251062456", "98.01"),
+        ("100", "100"),
+        ("0", "0"),
+        ("80.0000", "80"),
+        ("sin dato", "sin dato"),
+        # Casos límite.
+        ("99.999", "99.99"),
+        ("99.9999999999999999", "99.99"),
+        ("99.50", "99.5"),
+        ("0.0000", "0"),
+        ("1E+2", "100"),
+        (97.3, "97.3"),
+    ],
+)
+def test_percentages_have_two_decimals_at_most(value: object, shown: str) -> None:
+    assert page.decimal(value) == shown
+
+
+def test_counts_are_rounded_up() -> None:
+    values = ("0", "0.0000", "0.0001", "3", "2.001")
+    assert [page.decimal(value, percent=False) for value in values] == [
+        "0",
+        "0",
+        "0.01",
+        "3",
+        "2.01",
+    ]
+
+
+def test_a_failed_rule_never_looks_met(tmp_path: Path) -> None:
+    def change(results: dict[str, Any], *_: object) -> None:
+        percent, _, count = results["quality"]["rules"]
+        percent.update(value="99.9999999999999999", alerted=True)
+        count.update(value="0.0001", threshold="0", rows_evaluated=700, alerted=True)
+
+    _write(tmp_path, change)
+    html = page.build(REPO, tmp_path).read_text(encoding="utf-8")
+
+    cells = r'<td class="number">([^<]*)</td>'
+    rows = re.findall(rf"{cells}{cells}<td><span class=\"bad\">no cumple</span>", html)
+    assert rows == [("99.99\u00a0%", "100 %"), ("97.3\u00a0%", "100 %"), ("0.01", "0")]
 
 
 def test_durations_do_not_show_sixty_seconds() -> None:
