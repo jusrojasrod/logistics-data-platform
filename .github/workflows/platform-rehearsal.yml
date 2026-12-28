@@ -1,0 +1,61 @@
+# Ensayo puntual de la plataforma en una máquina temporal de GitHub. No es producción.
+name: platform-rehearsal
+
+on:
+  workflow_dispatch:
+  # Disparador temporal, solo mientras se prueba esta rama.
+  push:
+    branches: ["feat/actions-rehearsal"]
+
+permissions: {}
+
+jobs:
+  rehearsal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 270
+    permissions:
+      contents: read
+    concurrency:
+      group: platform-rehearsal
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Instalar el proyecto
+        run: python -m pip install -e .
+      - name: Crear contraseñas de un solo uso
+        run: python -m scripts.rehearsal.environment --mask
+      - name: Construir las imágenes
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: python -m scripts.rehearsal.phase run images
+      - name: Levantar los servicios
+        run: python -m scripts.rehearsal.phase run up
+      - name: Generar y cargar los datos sintéticos
+        run: python -m scripts.rehearsal.phase run seed
+      - name: Ejecutar dag_ingest_batch
+        run: python -m scripts.rehearsal.phase run ingest_batch
+      - name: Ejecutar dag_ingest_apis
+        run: python -m scripts.rehearsal.phase run ingest_apis
+      - name: Ejecutar dag_build_marts
+        run: python -m scripts.rehearsal.phase run build_marts
+      - name: Ejecutar dag_governance_quality
+        run: python -m scripts.rehearsal.phase run governance
+      - name: Importar los dashboards
+        run: python -m scripts.rehearsal.phase run superset
+      - name: Comprobar los resultados
+        run: python -m scripts.rehearsal.phase run checks
+      - name: Estado de los contenedores
+        if: failure()
+        run: docker ps -a --format 'table {{.Names}}\t{{.Status}}'
+      - name: Resumen de las medidas
+        if: always()
+        run: python -m scripts.rehearsal.phase summary
+      - name: Buscar contraseñas en los registros y el resumen
+        if: always()
+        run: python -m scripts.rehearsal.secret_scan data/tmp/rehearsal/logs data/tmp/rehearsal
