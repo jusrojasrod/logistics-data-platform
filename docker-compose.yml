@@ -17,6 +17,10 @@ x-airflow-common: &airflow-common
     AIRFLOW__SCHEDULER__DAG_DIR_LIST_INTERVAL: "30"
     PYTHONPATH: /opt/airflow/src
     NEXORA_PG_DSN: postgresql://etl_writer:${ETL_WRITER_PASSWORD:-etl_writer_dev}@postgres:5432/nexora
+    # dbt se conecta como etl_writer (dbt/profiles.yml), nunca como superusuario.
+    POSTGRES_HOST: postgres
+    ETL_WRITER_PASSWORD: ${ETL_WRITER_PASSWORD:-etl_writer_dev}
+    AIRFLOW__COSMOS__ENABLE_TELEMETRY: "false"
     NEXORA_MONGO_DSN: mongodb://nexora:${MONGO_INITDB_ROOT_PASSWORD:-change-me}@mongo:27017
     NEXORA_DATA_DIR: /opt/airflow/data
     NEXORA_SCALE: ${NEXORA_SCALE:-demo}

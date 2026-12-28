@@ -38,6 +38,8 @@ ITEMS_SCHEMA = "raw"
 ITEMS_TABLE = "api_items"
 PRIMARY_KEY: tuple[str, ...] = ("run_id", "endpoint", "page", "item_index")
 DATA_FIELD = "data"
+# Filas que se acumulan en memoria antes de insertarlas.
+INSERT_BATCH_ROWS = 5000
 
 DATASET_BY_ENDPOINT: dict[str, str] = {
     contract.endpoint: contract.dataset for contract in RESOURCE_CONTRACTS.values()
@@ -248,12 +250,17 @@ def expose_run(
     *,
     exposed_at: datetime | None = None,
 ) -> ExposeResult:
-    """Expande un ``run_id`` y envía sus elementos al destino sin reescribir lo ya expuesto."""
+    """Expande un ``run_id`` y envía sus elementos al destino sin reescribir lo ya expuesto.
+
+    Inserta en lotes de :data:`INSERT_BATCH_ROWS` filas para no tener la ejecución
+    entera en memoria. Los lotes comparten la transacción del destino: si uno falla,
+    no queda ninguno.
+    """
     stamp = exposed_at or _utc_now()
     target.ensure_table()
     drift_index = _drift_fields(drift_rows.find({"run_id": run_id}))
     rows: list[dict[str, Any]] = []
-    pages = 0
+    pages = elements = inserted = 0
     for document in payloads.find({"run_id": run_id}):
         endpoint = str(document["endpoint"])
         if endpoint not in DATASET_BY_ENDPOINT:
@@ -282,8 +289,13 @@ def expose_run(
                     "exposed_at": stamp,
                 }
             )
-    inserted = target.insert_items(rows)
-    return ExposeResult(run_id=run_id, pages=pages, elements=len(rows), inserted=inserted)
+            elements += 1
+            if len(rows) >= INSERT_BATCH_ROWS:
+                inserted += target.insert_items(rows)
+                rows = []
+    if rows:
+        inserted += target.insert_items(rows)
+    return ExposeResult(run_id=run_id, pages=pages, elements=elements, inserted=inserted)
 
 
 def verify_run(

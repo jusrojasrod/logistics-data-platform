@@ -60,6 +60,8 @@ class FakeItemStore:
         self.rows: list[dict[str, Any]] = []
         self.ensure_calls = 0
         self.insert_calls = 0
+        self.batch_sizes: list[int] = []
+        self._keys: set[tuple[Any, ...]] = set()
 
     def ensure_table(self) -> None:
         self.ensure_calls += 1
@@ -67,10 +69,13 @@ class FakeItemStore:
     def insert_items(self, rows: Iterable[Mapping[str, Any]]) -> int:
         self.insert_calls += 1
         inserted = 0
-        for row in rows:
+        received = list(rows)
+        self.batch_sizes.append(len(received))
+        for row in received:
             key = tuple(row[name] for name in PRIMARY_KEY)
-            if any(tuple(old[name] for name in PRIMARY_KEY) == key for old in self.rows):
+            if key in self._keys:
                 continue
+            self._keys.add(key)
             self.rows.append(dict(row))
             inserted += 1
         return inserted
@@ -171,6 +176,52 @@ def test_repeat_run_id_inserts_nothing_and_keeps_hashes_and_exposed_at() -> None
     assert [row["payload_sha256"] for row in store.rows] == hashes
     assert [row["payload"] for row in store.rows] == payload_values
     assert {row["exposed_at"] for row in store.rows} == {EXPOSED_AT}
+
+
+def _shipments(start: int, count: int) -> list[dict[str, Any]]:
+    return [{"shipment_id": f"s-{number}"} for number in range(start, start + count)]
+
+
+def test_more_rows_than_a_batch_keep_counts_order_and_idempotence() -> None:
+    """Dos páginas que cruzan el límite del lote: nada se pierde ni se duplica."""
+    payloads = FakeCollection(
+        [
+            _landed(items=_shipments(0, 7000)),
+            _landed(items=_shipments(7000, 5001), page=2, digest="b" * 64),
+        ]
+    )
+    drift = FakeCollection([_drift(source_key="s-6000"), _drift(page=2, source_key="s-12000")])
+    store = FakeItemStore()
+
+    first = expose_run(payloads, drift, store, RUN_ID, exposed_at=EXPOSED_AT)
+
+    assert (first.pages, first.elements, first.inserted) == (2, 12001, 12001)
+    assert store.batch_sizes == [5000, 5000, 2001]
+    assert [row["source_key"] for row in store.rows] == [f"s-{n}" for n in range(12001)]
+    assert store.counts_by_page(RUN_ID) == {(ENDPOINT, 1): 7000, (ENDPOINT, 2): 5001}
+    assert [row["source_key"] for row in store.rows if row["has_drift_flag"]] == [
+        "s-6000",
+        "s-12000",
+    ]
+    assert verify_run(payloads, store, RUN_ID).elements == 12001
+
+    second = expose_run(payloads, drift, store, RUN_ID, exposed_at=LATER)
+    assert (second.elements, second.inserted, len(store.rows)) == (12001, 0, 12001)
+    assert {row["exposed_at"] for row in store.rows} == {EXPOSED_AT}
+
+
+@pytest.mark.parametrize(("count", "batches"), [(0, []), (5000, [5000]), (5001, [5000, 1])])
+def test_batch_limits_send_no_empty_batches(count: int, batches: list[int]) -> None:
+    store = FakeItemStore()
+    result = expose_run(
+        FakeCollection([_landed(items=_shipments(0, count))]),
+        FakeCollection([]),
+        store,
+        RUN_ID,
+        exposed_at=EXPOSED_AT,
+    )
+    assert (result.pages, result.elements, result.inserted) == (1, count, count)
+    assert store.batch_sizes == batches
 
 
 def test_drift_flag_comes_from_meta_by_four_part_key() -> None:

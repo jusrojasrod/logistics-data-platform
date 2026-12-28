@@ -92,8 +92,8 @@ GRANT USAGE ON SCHEMA raw, stg, quarantine, core, marts, meta TO dq_runner;
 GRANT SELECT ON ALL TABLES IN SCHEMA core, marts, meta TO dq_runner;
 GRANT INSERT ON ALL TABLES IN SCHEMA meta TO dq_runner;
 
--- Privilegios por defecto para objetos que cree el ETL
-ALTER DEFAULT PRIVILEGES FOR ROLE etl_writer IN SCHEMA core   GRANT SELECT ON TABLES TO bi_reader;
+-- Privilegios por defecto para objetos que cree el ETL. En core no hay lectura
+-- por defecto para bi_reader: dbt se la otorga solo a core.fact_shipments.
 ALTER DEFAULT PRIVILEGES FOR ROLE etl_writer IN SCHEMA marts  GRANT SELECT ON TABLES TO bi_reader;
 ALTER DEFAULT PRIVILEGES FOR ROLE etl_writer IN SCHEMA meta   GRANT SELECT ON TABLES TO bi_reader;
 ALTER DEFAULT PRIVILEGES FOR ROLE etl_writer IN SCHEMA core   GRANT SELECT ON TABLES TO dq_runner;
