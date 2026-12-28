@@ -71,9 +71,18 @@ phase_checks() {
     python -m scripts.rehearsal.checks verify
 }
 
+phase_capture() {
+    python -m scripts.rehearsal.capture
+}
+
+phase_page() {
+    python -m scripts.rehearsal.page
+}
+
 phase="${1:-}"
 case "${phase}" in
-    images | up | seed | ingest_batch | ingest_apis | build_marts | governance | superset | checks) ;;
+    images | up | seed | ingest_batch | ingest_apis | build_marts | governance | superset) ;;
+    checks | capture | page) ;;
     *)
         echo "steps.sh: fase no válida: '${phase}'" >&2
         exit 2
