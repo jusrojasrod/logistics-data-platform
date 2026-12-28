@@ -48,11 +48,9 @@ def test_permissions_are_minimal() -> None:
     assert "persist-credentials: false" in WORKFLOW
 
 
-def test_triggers_exclude_pull_requests_and_schedules() -> None:
-    triggers = re.findall(r"^  (\w+):", _block("on", 0), re.M)
-    assert triggers == ["workflow_dispatch", "push"]
-    assert re.findall(r"branches: .*", WORKFLOW) == ['branches: ["feat/actions-rehearsal"]']
-    assert not re.search(r"pull_request|schedule", WORKFLOW)
+def test_it_only_starts_by_hand() -> None:
+    assert re.findall(r"^  (\w+):", _block("on", 0), re.M) == ["workflow_dispatch"]
+    assert not re.search(r"\bpush:|branches:|pull_request|schedule|workflow_run", WORKFLOW)
 
 
 def test_secrets_only_reach_the_docker_hub_step() -> None:

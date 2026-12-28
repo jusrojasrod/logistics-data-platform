@@ -8,9 +8,6 @@ on:
         description: Provocar un fallo al final para comprobar que no se publica
         type: boolean
         default: false
-  # Disparador temporal, solo mientras se prueba esta rama.
-  push:
-    branches: ["feat/actions-rehearsal"]
 
 permissions: {}
 
