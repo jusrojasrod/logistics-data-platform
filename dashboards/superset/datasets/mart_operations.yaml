@@ -2,8 +2,8 @@ table_name: mart_operations
 main_dttm_col: pickup_date
 description: >-
   Agregado diario de operación: una fila por fecha de recogida, cliente y ruta
-  observados. Solo guarda conteos aditivos; el OTIF se calcula como razón de
-  sumas en la métrica «OTIF %».
+  observados. Sus medidas son conteos aditivos; los códigos describen las
+  claves. El OTIF se calcula como razón de sumas en la métrica «OTIF %».
 default_endpoint: null
 offset: 0
 cache_timeout: null
@@ -90,6 +90,42 @@ columns:
   filterable: true
   expression: null
   description: Clave de la dimensión de ruta.
+  python_date_format: null
+  extra: null
+- column_name: customer_id
+  verbose_name: Cliente
+  is_dttm: false
+  is_active: true
+  type: TEXT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: null
+  description: Código del cliente; nulo si el cliente no se resolvió.
+  python_date_format: null
+  extra: null
+- column_name: route_id
+  verbose_name: Código de ruta
+  is_dttm: false
+  is_active: true
+  type: TEXT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: null
+  description: Código de la ruta.
+  python_date_format: null
+  extra: null
+- column_name: route_label
+  verbose_name: Ruta
+  is_dttm: false
+  is_active: true
+  type: TEXT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: null
+  description: Ciudades de origen y destino de la ruta.
   python_date_format: null
   extra: null
 - column_name: closed_shipments
