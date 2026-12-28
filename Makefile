@@ -63,7 +63,7 @@ backup-dir: ## Crea data/backups con dueño 50000:0 y modo 775 (Airflow escribe 
 	mkdir -p data/backups
 	docker run --rm --user 0:0 -v "$(CURDIR)/data/backups:/backups" postgres:16.4-alpine sh -c 'chown 50000:0 /backups && chmod 775 /backups'
 
-db-grants: ## Otorga a etl_writer SELECT sobre core, marts y meta, crea archive_restore, el rol backup_reader y la base nexora_restore_check (idempotente)
+db-grants: ## Otorga a etl_writer SELECT sobre core, marts y meta, le pasa los objetos de dbt, crea archive_restore, el rol backup_reader y la base nexora_restore_check (idempotente)
 	docker exec -i nexora-postgres psql -U nexora -d nexora -v ON_ERROR_STOP=1 < infra/postgres/init/05_grants.sql
 
 data: ## Genera datos sintéticos en data/<SCALE>: make data SCALE=demo|local|benchmark
