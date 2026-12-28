@@ -38,3 +38,5 @@ models:
 seeds:
   nexora:
     +schema: meta
+    # Las tablas que etl_writer crea en meta nacen legibles por bi_reader; estas no se publican.
+    +post-hook: "revoke select on {{ this }} from bi_reader"

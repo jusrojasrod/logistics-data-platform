@@ -978,7 +978,9 @@ Un rechazo por DQ-002 no aparece ni en `stg_tms__shipments_valid` ni en `fact_sh
 
 ## 10. `marts`
 
-Los marts son agregados de consumo construidos por dbt a partir de `core`; no son hechos. Se materializan como tablas en el esquema `marts` y se reconstruyen en cada `dbt build`. Son la única capa que lee el BI.
+Los marts son agregados de consumo construidos por dbt a partir de `core`; no son hechos. `mart_operations` y `mart_commercial` son tablas que se reconstruyen en cada `dbt build`; `mart_governance` es una vista (§10.6). El DAG `dag_build_marts` ejecuta esa construcción cada día a las 03:30 ([`07_runbook.md`](07_runbook.md) §2.1). El BI lee los marts y, para el detalle, `core.fact_shipments` (§10.3).
+
+dbt construye como `etl_writer`, que es el dueño de las tablas y vistas de `stg`, `quarantine`, `core` y `marts` y de las semillas de `meta`.
 
 ### 10.1 `marts.mart_operations`
 
@@ -1031,7 +1033,9 @@ order by month;
 
 La carpeta `marts` de `dbt/dbt_project.yml` declara `+grants: {select: ['bi_reader']}`: en cada `dbt build`, dbt vuelve a conceder `SELECT` sobre los marts al rol de solo lectura `bi_reader`, que es el usuario de la conexión de Superset.
 
-La carpeta `core` declara un `+post-hook` que concede `SELECT` a `bi_reader` únicamente cuando `this.name == 'fact_shipments'`; así el dataset de detalle puede consultar `core.fact_shipments` (`SELECT` = `t`, `INSERT` = `f`) y el resto de `core`, `raw` y `stg` queda fuera del BI.
+La carpeta `core` declara un `+post-hook` que concede `SELECT` a `bi_reader` únicamente cuando `this.name == 'fact_shipments'`; así el dataset de detalle puede consultar `core.fact_shipments` (`SELECT` = `t`, `INSERT` = `f`) y el resto de `core`, `raw` y `stg` queda fuera del BI. Las tablas que `etl_writer` crea en `core` no son legibles por defecto para `bi_reader`.
+
+En `meta`, `bi_reader` sí lee por defecto las tablas que crea `etl_writer`, salvo las semillas `kpi_targets`, `dq_rules` y `access_matrix`: un `+post-hook` de dbt le retira ese permiso. `dq_runner` lee por defecto las tablas que `etl_writer` crea en `core`, `marts` y `meta`.
 
 ```sql
 select grantee, privilege_type
@@ -1137,6 +1141,8 @@ core.fact_shipment_costs       ─┘
 El modelo `dbt/models/marts/commercial/mart_commercial.sql` referencia los cuatro hechos con `ref()` y no lee `raw`, `stg`, `quarantine` ni fuentes. La consulta `benchmarks/queries/cost_by_customer_route.sql` consume este mart para el margen bruto por cliente, ruta y mes.
 
 ### 10.6 `marts.mart_governance`
+
+Es una vista, no una tabla: cada consulta lee el estado actual de `meta.datasets` y `meta.api_runs`. Así la frescura se compara con la hora de la consulta y no queda fija en la última construcción. El catálogo la registra como una más de las 24 tablas publicadas.
 
 Grano: una fila por combinación **observada** de `dataset_name` × `day`, sin rejilla completa. `day` es `finished_at::date` de las ejecuciones de `meta.api_runs`; si el dataset no se ejecutó ese día, se conserva `updated_at::date` de `meta.datasets`. Un dataset sin ejecución conserva así su día de actualización del catálogo con sus conteos a cero.
 
@@ -1322,7 +1328,9 @@ La vía API aterriza los sobres paginados en MongoDB (§11) y los conserva sin t
 
 El módulo `python -m nexora.ingestion.api.expose` ofrece dos subcomandos: `expose --run-id <id>` expande los elementos de una ejecución y `verify --run-id <id>` compara, por `(endpoint, page)`, el número de elementos aterrizados en `raw.api_payloads` con el de filas expuestas. `verify` falla si la ejecución no tiene elementos, en lugar de comparar cero con cero. Los nombres de base, colección, esquema y tabla se inyectan por argumentos de línea de comandos o por variables de entorno `NEXORA_EXPOSE_*`; sin inyección, apuntan a `raw.api_payloads`, `meta.api_schema_drift` y `raw.api_items`. En la documentación de operación, `python -m nexora.ingestion.api.expose` designa el módulo; la invocación ejecutable lleva siempre el subcomando.
 
-Solo se exponen los tres recursos del contrato (`tms_shipments`, `tms_shipment_events` y `tms_carrier_incidents`, §11.2). La tabla se crea con `create table if not exists` y cada elemento se inserta con `insert … on conflict (run_id, endpoint, page, item_index) do nothing`: repetir un `run_id` no añade filas ni reescribe hashes, y el paso no emite `update` ni `delete`. `payload_sha256` e `ingested_at` se copian del sobre aterrizado; `exposed_at` se fija solo en la primera inserción.
+Solo se exponen los tres recursos del contrato (`tms_shipments`, `tms_shipment_events` y `tms_carrier_incidents`, §11.2). La tabla se crea con `create table if not exists` y cada elemento se inserta con `insert … on conflict (run_id, endpoint, page, item_index) do nothing`: repetir un `run_id` no añade filas ni reescribe hashes, y el paso no emite `update` ni `delete`. `payload_sha256` e `ingested_at` se copian del sobre aterrizado; `exposed_at` se fija solo en la primera inserción. Las filas se insertan en lotes de 5000 dentro de una misma transacción: si uno falla, no queda ninguno.
+
+**Primera carga.** La hace `dag_build_marts` antes de construir, con `nexora.ingestion.api.initial_load`. Para cada recurso sin filas en `raw.api_items` expone su última ejecución `ok` de `meta.api_runs`; un recurso que ya tiene filas no se toca. Si a algún recurso le falta una ejecución `ok`, falla sin insertar nada y nombra los que faltan. Las ejecuciones posteriores no se exponen solas: se hace con `expose` ([`07_runbook.md`](07_runbook.md) §4.3).
 
 ### 12.2 `raw.api_items`
 

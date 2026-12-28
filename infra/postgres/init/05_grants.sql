@@ -1,5 +1,6 @@
 -- Permisos de lectura de etl_writer sobre las capas publicadas (core y marts)
--- y sobre las tablas de gobierno de meta, rol de respaldo backup_reader y base
+-- y sobre las tablas de gobierno de meta, traspaso a etl_writer de los objetos
+-- que construye dbt, rol de respaldo backup_reader y base
 -- de prueba de restauración. Idempotente: se ejecuta al inicializar un volumen
 -- nuevo y con `make db-grants` sobre la base existente.
 
@@ -22,11 +23,43 @@ BEGIN
 END
 $$;
 
--- Privilegios por defecto del dueño de las tablas (nexora, dbt) para que las
--- tablas futuras de core, marts y meta sean legibles por etl_writer.
+-- Privilegios por defecto de nexora: si construye algo con ese rol, las tablas
+-- futuras de core, marts y meta nacen legibles por etl_writer.
 ALTER DEFAULT PRIVILEGES FOR ROLE nexora IN SCHEMA core  GRANT SELECT ON TABLES TO etl_writer;
 ALTER DEFAULT PRIVILEGES FOR ROLE nexora IN SCHEMA marts GRANT SELECT ON TABLES TO etl_writer;
 ALTER DEFAULT PRIVILEGES FOR ROLE nexora IN SCHEMA meta  GRANT SELECT ON TABLES TO etl_writer;
+
+-- bi_reader no lee por defecto las tablas que etl_writer cree en core: solo
+-- core.fact_shipments, que dbt le otorga de forma explícita.
+ALTER DEFAULT PRIVILEGES FOR ROLE etl_writer IN SCHEMA core REVOKE SELECT ON TABLES FROM bi_reader;
+
+-- dbt construye como etl_writer y solo el dueño puede reemplazar una tabla o
+-- vista. Pasa a etl_writer las relaciones de las capas de dbt y sus tres
+-- semillas que sean de otro rol. No toca raw, tms ni el resto de meta.
+DO $$
+DECLARE
+    target record;
+    transferred integer := 0;
+BEGIN
+    FOR target IN
+        SELECT c.oid::regclass AS relation
+        FROM pg_class AS c
+        INNER JOIN pg_namespace AS n ON n.oid = c.relnamespace
+        WHERE c.relkind IN ('r', 'v')
+            AND pg_get_userbyid(c.relowner) <> 'etl_writer'
+            AND (
+                n.nspname IN ('stg', 'quarantine', 'core', 'marts')
+                OR (n.nspname = 'meta' AND c.relname IN ('kpi_targets', 'dq_rules', 'access_matrix'))
+            )
+    LOOP
+        EXECUTE format('ALTER TABLE %s OWNER TO etl_writer', target.relation);
+        transferred := transferred + 1;
+    END LOOP;
+    IF transferred > 0 THEN
+        RAISE NOTICE 'traspasadas a etl_writer: % relaciones', transferred;
+    END IF;
+END
+$$;
 
 -- Esquema de prueba para restaurar particiones del archivo de raw. Su dueño es
 -- etl_writer, que puede crear tablas solo aquí: no recibe CREATE en la base ni

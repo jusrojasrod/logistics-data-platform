@@ -8,7 +8,8 @@ instantánea de las 24 tablas de ``core``/``marts`` (380 columnas) y las de
 from __future__ import annotations
 
 import re
-from contextlib import contextmanager
+import sqlite3
+from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -302,6 +303,40 @@ def test_unknown_or_missing_gold_table_raises() -> None:
         catalog.build_catalog([*GOLD_COLUMNS, ("core", "fact_new")], columns, documented())
     with pytest.raises(ValueError, match="no existen"):
         catalog.build_catalog(list(GOLD_COLUMNS)[1:], columns, documented())
+
+
+class SqliteConnection:
+    """Ejecuta de verdad la consulta sobre un ``information_schema`` en memoria."""
+
+    def __init__(self, tables: list[tuple[str, str, str]]) -> None:
+        self._db = sqlite3.connect(":memory:")
+        self._db.execute("attach ':memory:' as information_schema")
+        self._db.execute(
+            "create table information_schema.tables (table_schema, table_name, table_type)"
+        )
+        self._db.executemany("insert into information_schema.tables values (?, ?, ?)", tables)
+
+    def cursor(self) -> closing:
+        return closing(self._db.cursor())
+
+
+def test_published_views_are_cataloged_and_other_relations_are_not() -> None:
+    """``mart_governance`` es una vista y el catálogo conserva las 24 tablas publicadas."""
+    published = [
+        (*key, "VIEW" if key == ("marts", "mart_governance") else "BASE TABLE")
+        for key in GOLD_COLUMNS
+    ]
+    others = [
+        ("stg", "stg_tms__shipments", "VIEW"),
+        ("raw", "contacts", "BASE TABLE"),
+        ("marts", "external_copy", "FOREIGN"),
+    ]
+
+    found = catalog.fetch_gold_tables(SqliteConnection(others + published[::-1]))
+
+    assert found == sorted(GOLD_COLUMNS)
+    assert ("marts", "mart_governance") in found
+    assert len(found) == 24
 
 
 @pytest.mark.skipif(not MANIFEST.exists(), reason="sin dbt/target/manifest.json (make dbt-parse)")

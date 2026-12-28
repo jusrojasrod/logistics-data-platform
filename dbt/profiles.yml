@@ -5,8 +5,8 @@ nexora:
       type: postgres
       host: "{{ env_var('POSTGRES_HOST', 'localhost') }}"
       port: "{{ env_var('POSTGRES_PORT', '5432') | int }}"
-      user: "{{ env_var('POSTGRES_USER', 'nexora') }}"
-      password: "{{ env_var('POSTGRES_PASSWORD', 'change-me') }}"
+      user: etl_writer
+      password: "{{ env_var('ETL_WRITER_PASSWORD', 'etl_writer_dev') }}"
       dbname: "{{ env_var('POSTGRES_DB', 'nexora') }}"
       schema: stg
       threads: 4

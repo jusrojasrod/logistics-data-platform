@@ -27,6 +27,72 @@ make reset         # borrar contenedores y volúmenes
 
 Airflow tarda cerca de un minuto en migrar la base la primera vez. Si `make up` falla, revisar `docker compose logs airflow-init`.
 
+### 2.1 Construcción diaria
+
+`dag_build_marts` construye y prueba todo el proyecto de dbt cada día a las 03:30, hora de Bogotá (`30 3 * * *`). No recupera ejecuciones atrasadas, admite una a la vez y queda pausado al crearse. Tiene dos tareas, con un reintento a los 5 minutos cada una:
+
+| Tarea | Qué hace | Tiempo límite por intento |
+|---|---|---|
+| `prepare_inputs` | Instala los paquetes de dbt si faltan. Si algún recurso de la API no tiene filas en `raw.api_items`, carga su última ejecución `ok`; si ya las tiene, no lo toca | 5 min |
+| `dbt_build` | Un único `dbt build`, conectado como `etl_writer`: `stg`, `quarantine`, `core`, `marts`, semillas y pruebas | 10 min |
+
+**Las cifras de negocio no cambian de un día a otro.** El generador usa una semilla y una fecha de corte fijas, así que cada construcción repite OTIF, costos y márgenes mientras no se carguen otros datos. Sí cambian los datos de gobierno. Los gráficos basados en los marts pueden tardar hasta una hora en mostrar una construcción nueva, por la caché de Superset. Los de `core.fact_shipments` no usan caché y la muestran al momento.
+
+**Base nueva.** La primera carga necesita una ejecución `ok` de cada recurso de la API. Hay que ejecutar antes `dag_ingest_batch` y `dag_ingest_apis`; si no, `prepare_inputs` falla con `sin ejecución ok:` y los recursos que faltan.
+
+**Ver si falló.** No hay aviso por correo. El fallo se ve en la interfaz de Airflow, con el registro de cada tarea, y en `meta.pipeline_runs`:
+
+```bash
+docker exec nexora-postgres psql -U nexora -d nexora -c "select run_id, run_type, state, start_ts, end_ts from meta.pipeline_runs where dag_id = 'dag_build_marts' order by recorded_ts desc limit 5"
+```
+
+Los modelos y pruebas que fallaron están al final del registro de `dbt_build` y en `dbt/target/run_results.json`. Si dbt no llegó a construir nada, por ejemplo por un error de conexión, ese archivo sigue siendo el de la ejecución anterior:
+
+```bash
+python3 -c "import json; d = json.load(open('dbt/target/run_results.json')); print(d['metadata']['generated_at']); [print(r['status'], r['unique_id']) for r in d['results'] if r['status'] in ('error', 'fail', 'skipped')]"
+```
+
+**Qué queda publicado si falla:**
+
+- Si falla un modelo, su tabla conserva la versión anterior. Lo que depende de él no se reconstruye.
+- Si falla una prueba, la tabla probada ya es la nueva y así se queda. Lo que depende de ella no se reconstruye.
+- Lo construido antes del fallo queda con la versión nueva, así que puede haber tablas de dos construcciones.
+- `dag_governance_quality` se ejecuta igual a las 04:00 y mide lo que haya publicado.
+
+**Relanzar.** Corregida la causa, y sin otra construcción en marcha:
+
+```bash
+docker exec nexora-airflow-scheduler airflow dags test dag_build_marts <fecha ISO>
+docker exec nexora-airflow-scheduler airflow dags test dag_governance_quality <fecha ISO>
+```
+
+`dags test` ejecuta el DAG aunque esté pausado, muestra el registro en la terminal y deja su fila en `meta.pipeline_runs`. Repetir la construcción no duplica datos.
+
+**Manifiesto de dbt.** El gobierno lee `dbt/target/manifest.json`. `dbt_build` lo actualiza al terminar, también si dbt acaba con error. No lo actualiza si vence el tiempo límite o si falla `prepare_inputs`: el gobierno usa entonces el anterior. En una instalación nueva todavía no existe y `dag_governance_quality` falla hasta la primera construcción que termine.
+
+**Si se alarga.** Si solo falla `dbt_build` en sus dos intentos, la construcción acaba antes de las 04:00, salvo el día de la primera carga. El caso más largo son 40 minutos: las dos tareas agotan el tiempo del primer intento y necesitan el segundo. El gobierno de las 04:00 mide entonces lo publicado hasta ese momento.
+
+**Construcción manual desde el equipo.** También se conecta como `etl_writer`; la contraseña sale de `.env`:
+
+```bash
+set -a; . ./.env; set +a
+PATH="$PWD/.venv/bin:$PATH" make dbt-build
+```
+
+**Medidas locales.** Una ejecución de cada caso, el 2026-12-27, en el equipo de desarrollo:
+
+| Caso | Duración | Memoria máxima |
+|---|---|---|
+| Con la primera carga de la API (568722 elementos) | 94 s | 869130240 B |
+| Ejecución diaria | 83 s | 818569216 B |
+
+- **Comando:** `airflow dags test dag_build_marts 2026-12-27`, dentro del contenedor del scheduler. La duración es la del comando completo.
+- **Origen de la memoria:** campo `anon` de `memory.stat` del contenedor, leído cada 0,5 s. Incluye el scheduler.
+- **Condiciones:** contenedor limitado a 1280 MiB sin swap, base vacía al empezar y datos `demo`. No hubo cortes por falta de memoria.
+- **Resultado de dbt en los dos casos:** `PASS=420 WARN=12 ERROR=0 TOTAL=432`. Los avisos `WARN` no hacen fallar el DAG. Cuando los datos cargados tienen más de 26 horas salen tres más, de las pruebas `assert_*_freshness`: es lo normal con datos fijos.
+
+Son medidas locales; cambian con el equipo y el volumen de datos.
+
 ## 3. Diagnóstico por síntoma
 
 | Síntoma | Revisar | Acción |
@@ -34,6 +100,8 @@ Airflow tarda cerca de un minuto en migrar la base la primera vez. Si `make up` 
 | Un DAG no aparece | `docker compose logs airflow-dag-processor` | Error de importación o ruta de DAGs |
 | Tarea falla por conexión | Variables de entorno del contenedor | Verificar DSN y salud de Postgres |
 | No hay datos nuevos | `meta.batch_watermarks` frente a `max(updated_at)` de `tms.<tabla>` (§4.1) | Si `tms` no tiene filas posteriores al watermark, falta publicar; si las tiene, ejecutar de nuevo la extracción |
+| Los dashboards no reflejan lo último de `raw` | Última fila de `dag_build_marts` en `meta.pipeline_runs` (§2.1) | Corregir la causa y relanzar la construcción |
+| dbt falla con `must be owner of` | Dueño de la tabla o vista: tiene que ser `etl_writer` | `make db-grants` le pasa los objetos de dbt; después, relanzar (§2.1) |
 | Cuarentena crece | `select rule_id, count(*) from quarantine.*` | Identificar regla y fuente |
 | Dashboard lento | `pg_stat_statements` | Revisar consulta y caché |
 | Superset no arranca | `docker compose logs superset` | Migración pendiente o secreto vacío |
@@ -42,7 +110,7 @@ Airflow tarda cerca de un minuto en migrar la base la primera vez. Si `make up` 
 
 1. Identificar la ventana afectada.
 2. Reejecutar la ingesta: la extracción de `tms` continúa desde el watermark de cada tabla (§4.1) y los archivos ERP y CRM se deciden por su hash (§4.2).
-3. Reconstruir los modelos afectados: `dbt build --select <modelo>+`.
+3. Reconstruir. Para todo el proyecto, relanzar `dag_build_marts` (§2.1). Para un modelo y lo que depende de él, con `.env` cargado como en §2.1: `.venv/bin/dbt build --project-dir dbt --profiles-dir dbt --select <modelo>+`.
 4. Verificar conteos contra la fuente.
 5. Registrar el incidente y la causa.
 
@@ -157,6 +225,15 @@ python -m nexora.ingestion.api.cli verify-keys --dataset tms_shipments --run-id 
 
 `verify-keys` falla si `tms.<tabla>` está vacía (`count(*) = 0`) y si el número de claves aterrizadas no coincide con el de la fuente. El DAG queda pausado al crearse; `airflow dags test dag_ingest_apis <fecha ISO>` lo ejecuta sin despausarlo y cada tarea genera su propio `run_id`.
 
+Una extracción nueva no llega sola a `core`. `dag_build_marts` solo expone un recurso de la API cuando no tiene ninguna fila en `raw.api_items`. Para publicar otra ejecución de una fuente TMS, exponerla, comprobar los conteos y relanzar la construcción (§2.1):
+
+```bash
+python -m nexora.ingestion.api.expose expose --run-id <id>
+python -m nexora.ingestion.api.expose verify --run-id <id>
+```
+
+Cada ejecución expuesta añade sus filas a las anteriores.
+
 ### 4.4 Activación del drift del mock
 
 El drift se activa con `NEXORA_API_DRIFT=1` en el entorno del servicio `mock-api` y se desactiva con `0`, que es el valor por defecto:
@@ -237,6 +314,18 @@ La restauración se prueba al menos una vez por trimestre. Si no cuadra, el arch
 
 El DAG diario `dag_governance_quality` (`0 4 * * *`) evalúa las reglas de `meta.dq_rules` ([`06_quality_rules.md`](06_quality_rules.md) §3) y registra una alerta en `meta.dq_alerts` por cada regla que incumple su umbral. Solo DQ-008 y DQ-012 hacen fallar el DAG. En ese caso el callback de fallo escribe `DQ_ALERT_CALLBACK <run_id>` en el log de Airflow y marca `notified_at` en las alertas de esa ejecución. El resto de reglas deja la alerta y la ejecución termina.
 
+**Alertas que salen cada día** con los datos sintéticos fijos. No indican un fallo de la construcción:
+
+| Regla | Por qué se repite |
+|---|---|
+| DQ-004, DQ-005 | Hay envíos cuyo carrier o cliente no existe en su dimensión |
+| DQ-007 | El volumen diario de `raw.shipments` se sale de ±30 % de la mediana en parte de los días |
+| DQ-014 | Hay ofertas a carriers sin respuesta ni marca de expiración |
+| DQ-006a | Los datos batch de `core` tienen más de 26 horas. Solo se cumple justo después de la carga inicial |
+| DQ-006b | Los datos de la API en `core` tienen más de 2 horas. Solo se cumple justo después de la ingesta que se expuso |
+
+Reconstruir no corrige DQ-006a ni DQ-006b: miden la antigüedad de la ingesta, no la de la construcción. Una regla que no esté en esta lista sí requiere revisión, igual que un cambio en el valor observado de las demás.
+
 1. Localizar las alertas de la última ejecución:
 
    ```bash
@@ -246,7 +335,7 @@ El DAG diario `dag_governance_quality` (`0 4 * * *`) evalúa las reglas de `meta
 2. Si el DAG falló, buscar `DQ_ALERT_CALLBACK` en el log de la tarea `evaluate_quality` (interfaz de Airflow o salida de `airflow dags test`) y confirmar que las alertas de ese `run_id` tienen `notified_at`.
 3. Comparar el valor observado con el de ejecuciones anteriores en `meta.dq_results` (`rule_id`, `value`, `rows_evaluated`, `measured_on`) para distinguir un fallo puntual de una tendencia.
 4. Aplicar la acción declarada en la alerta: «Cuarentena» y «Deduplicar» se revisan en la cuarentena y el staging de la fuente (§3); «Inferido + alerta», en los miembros inferidos de la dimensión; «Alerta», con el diagnóstico de §3; «Bloqueo + alerta» detiene la publicación hasta corregir la causa.
-5. Corregir en la fuente o en el modelo, reconstruir con `dbt build --select <modelo>+` (§4) y volver a ejecutar `$AIRFLOW dags test dag_governance_quality <fecha ISO>`. La regla debe dejar de generar alerta.
+5. Corregir en la fuente o en el modelo, reconstruir (paso 3 de §4) y volver a ejecutar `$AIRFLOW dags test dag_governance_quality <fecha ISO>`. La regla debe dejar de generar alerta.
 6. No ajustar umbrales para que una regla pase ([`06_quality_rules.md`](06_quality_rules.md) §6).
 
 ### 5.4 Ciclo de incidentes
@@ -291,7 +380,7 @@ make db-grants
 ```
 
 - `make backup-dir` crea `data/backups` con dueño `50000:0` y modo `775`.
-- `make db-grants` crea de forma idempotente el rol `backup_reader`, con la contraseña de `BACKUP_READER_PASSWORD` en `.env`, y la base de prueba `nexora_restore_check`, cuyo dueño es `etl_writer` y a la que solo `etl_writer` puede conectarse. Sin `BACKUP_READER_PASSWORD`, falla.
+- `make db-grants` crea de forma idempotente el rol `backup_reader`, con la contraseña de `BACKUP_READER_PASSWORD` en `.env`, y la base de prueba `nexora_restore_check`, cuyo dueño es `etl_writer` y a la que solo `etl_writer` puede conectarse. Sin `BACKUP_READER_PASSWORD`, falla. También pasa a `etl_writer` los objetos de dbt que sean de otro rol, porque dbt solo puede reemplazar los suyos (§2.1).
 
 ### 6.3 Respaldo manual y verificación
 
@@ -330,6 +419,18 @@ PATH="$PWD/.venv/bin:$PATH" TMPDIR="$PWD/data/restore-tmp" bash scripts/restore_
 El SQL generado se guarda en un archivo temporal, con permisos `0600`, que se borra al terminar pase lo que pase. Ocupa unas once veces más que `nexora.dump` (§6.6), así que hace falta ese espacio libre en disco. `TMPDIR` apunta a una carpeta en disco porque `/tmp` puede estar en memoria. `data/restore-tmp` no está versionado y se puede borrar al terminar.
 
 `--clean --if-exists` hace la restauración repetible, tanto si `nexora_restore_check` está vacía como si ya tiene una restauración anterior. Si la restauración no cuadra, el respaldo de esa carpeta se considera inválido: se repite el respaldo (§6.3) y se vuelve a restaurar.
+
+**Excepción, una sola vez.** `marts.mart_governance` era una tabla y ahora es una vista. Si `nexora_restore_check` conserva una restauración anterior a ese cambio, la siguiente falla con `"mart_governance" is not a view` y no aplica nada. Para saber si es el caso:
+
+```bash
+docker exec nexora-postgres psql -U nexora -d nexora_restore_check -At -c "select relkind from pg_class where oid = to_regclass('marts.mart_governance')"
+```
+
+`v` o ninguna salida: no hay que hacer nada. `r`: antes de restaurar, borrar esa tabla, solo en la base de prueba:
+
+```bash
+docker exec nexora-postgres psql -U nexora -d nexora_restore_check -c "drop table marts.mart_governance"
+```
 
 ### 6.5 Prueba de alteración
 
@@ -400,7 +501,8 @@ make up
 
 | Rol | Qué más hacer |
 |---|---|
-| `airflow`, `etl_writer` | `make up` |
+| `airflow` | `make up` |
+| `etl_writer` | `make up`. Lo usan la ingesta, `dag_build_marts` y el gobierno. Una construcción manual toma `ETL_WRITER_PASSWORD` del entorno, así que hay que volver a cargar `.env` (§2.1) |
 | `superset` | `make up-bi` |
 | `bi_reader` | `make import-superset`, que fija la contraseña de la conexión de Superset desde `.env` |
 | `tms_writer` | Nada más: el publicador lee `TMS_WRITER_PASSWORD` del entorno o de `.env` en cada ejecución |

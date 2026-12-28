@@ -1,3 +1,5 @@
+{{ config(materialized='view') }}
+
 -- Gobierno de datos: una fila por dataset_name × día, sin rejilla completa.
 -- El día es la fecha de finalización de la ejecución (meta.api_runs) o, si el
 -- dataset no tiene ejecución ese día, la fecha de actualización del catálogo
@@ -7,6 +9,8 @@
 -- ejecución, junto al objetivo en minutos. Cobertura observable: descripción,
 -- su presencia y los atributos del dataset. No se calcula ni se persiste
 -- ningún puntaje de calidad: sus resultados quedan por medir.
+-- Es una vista: la frescura se compara con la hora de la consulta y una tabla la
+-- dejaría fija en la última construcción.
 
 with datasets as (
 
