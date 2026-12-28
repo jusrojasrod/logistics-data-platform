@@ -98,7 +98,7 @@ Solid lines work today; dotted lines are extensions not yet in `main`; for Power
 - **Seven DAGs.** The six above are paused on creation and record every run in `meta.pipeline_runs`; the seventh, [`dag_smoke`](../airflow/dags/dag_smoke.py), only checks the environment.
 - **BI.** Four dashboards in Superset with 20 charts: [«Operación»](../dashboards/superset/dashboards/operations_overview.yaml) (operations), [«Comercial y rentabilidad»](../dashboards/superset/dashboards/commercial_profitability.yaml) (commercial and profitability), [«Calidad y gobierno»](../dashboards/superset/dashboards/data_quality.yaml) (quality and governance) and [«Mi operación»](../dashboards/superset/dashboards/my_operations.yaml) (my operation). [Five roles](../dashboards/superset/roles.yaml) decide who sees each one, and [one RLS rule](../dashboards/superset/rls/carrier_external.yaml) limits each carrier to its own shipments. Everything is versioned as YAML, imported with `make import-superset` ([`import_superset.sh`](../scripts/import_superset.sh)) and read over a read-only connection. The DQ Score is not shown in «Calidad y gobierno» yet: its chart has no data on purpose. Dashboard labels, like the documents in `docs/`, are in Spanish.
 - **CI and structure.** GitHub Actions runs ruff, black, pytest, `dbt parse` and the structure check ([`ci.yml`](../.github/workflows/ci.yml)); a second workflow ([`structure-guard.yml`](../.github/workflows/structure-guard.yml)) enforces the path allowlist of [`verify_structure.py`](../scripts/verify_structure.py). sqlfluff runs locally with `make lint` and in pre-commit.
-- **Rehearsal on GitHub Actions.** The [`platform-rehearsal.yml`](../.github/workflows/platform-rehearsal.yml) workflow, started only by hand, brings the platform up from scratch on a temporary machine, runs the ingestion, dbt and the quality measurement with Airflow, and prepares a static page with the measurements and screenshots of Superset and Airflow. **It is a one-off rehearsal, not production or continuous operation:** the machine is destroyed at the end and no service stays up. The rehearsal of 2026-12-28 finished without errors, with 12 dbt warnings and 4 of 17 quality rules below their threshold and another without data ([measurements, in Spanish](../benchmarks/results/actions_rehearsal.md)). The [public page](https://jusrojasrod.github.io/logistics-data-platform/) only changes when the publication of a rehearsal is approved. How to start and approve it: [runbook, §2.2, in Spanish](07_runbook.md#22-ensayo-en-github-actions).
+- **Rehearsal on GitHub Actions.** The [`platform-rehearsal.yml`](../.github/workflows/platform-rehearsal.yml) workflow, started only by hand, brings the platform up from scratch on a temporary machine, runs the ingestion, dbt and the quality measurement with Airflow, and prepares a static page with the measurements and screenshots of Superset and Airflow. **It is a one-off rehearsal, not production or continuous operation:** the machine is destroyed at the end and no service stays up. The rehearsal of 2026-12-28 behind the [published measurements](../benchmarks/results/actions_rehearsal.md) (in Spanish) finished without errors, with 12 dbt warnings and 4 of 17 quality rules below their threshold and another without data. The [public page](https://jusrojasrod.github.io/logistics-data-platform/) only changes when the publication of a rehearsal is approved. How to start and approve it: [runbook, §2.2, in Spanish](07_runbook.md#22-ensayo-en-github-actions).
 - **Measurements.** Time, memory and disk of the generator and the batch ingestion, in [`tms_generator_scale.md`](../benchmarks/results/tms_generator_scale.md) and [`erp_crm_generator_scale.md`](../benchmarks/results/erp_crm_generator_scale.md).
 
 ## Measured results
@@ -124,23 +124,23 @@ ERP/CRM generator and file loading to `raw`, measured on 2026-11-16 ([full table
 
 ### Project size
 
-Count as of 2026-11-23 on the repository, with `find`, `ls`, `dbt ls --resource-type test` and `pytest --collect-only -q`:
+Count as of 2026-12-28 on the repository, with `find`, `ls`, `dbt ls --resource-type test` and `pytest --collect-only -q`:
 
 | Item | Count |
 |---|---|
 | dbt models in `staging` | 64 |
 | dbt models in `quarantine` | 5 |
 | dbt models in `core` | 21 |
-| dbt models in `marts` | 1 |
-| dbt singular tests (`dbt/tests/`) | 28 |
-| dbt tests (generic and singular) | 326 |
-| Airflow DAGs | 3 |
-| Collected pytest tests | 425 |
+| dbt models in `marts` | 3 |
+| dbt singular tests (`dbt/tests/`) | 32 |
+| dbt tests (generic and singular) | 337 |
+| Airflow DAGs | 7 |
+| Collected pytest tests | 935 |
 | ADRs | 5 |
 
 ## Gallery
 
-The Superset and Airflow screenshots are from the rehearsal of 2026-12-28 on GitHub Actions. The data is synthetic: its values are not business results.
+The Superset and Airflow screenshots are from a rehearsal of 2026-12-28 on GitHub Actions ([run 52405035072](https://github.com/jusrojasrod/logistics-data-platform/actions/runs/52405035072)), later than the one behind the [published measurements](../benchmarks/results/actions_rehearsal.md) (in Spanish). The data is synthetic: its values are not business results.
 
 ![«Operación» dashboard in Superset: three monthly lines for OTIF, OTD and In Full, and bars of OTIF by customer and by route with the 20 highest values](assets/screenshots/operations_overview.png)
 
