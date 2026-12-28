@@ -167,7 +167,7 @@ Tres roles, equivalentes a la separación que Superset aplica con roles y RLS:
 
 ## 6. Refresh incremental propuesto
 
-Hoy no hay modelos incrementales en dbt: `core` y `marts` se materializan como tablas completas en cada `dbt build`. La política de Power BI se plantea como equivalente futuro y sus ventanas quedan por medir hasta conocer volúmenes reales.
+Hoy no hay modelos incrementales en dbt: `core` y `marts` se materializan como tablas completas en cada `dbt build`, salvo `marts.mart_governance`, que es una vista. La política de Power BI se plantea como equivalente futuro y sus ventanas quedan por medir hasta conocer volúmenes reales.
 
 | Tabla | Columna de partición (`RangeStart`/`RangeEnd`) | Detección de cambios | Nota |
 |---|---|---|---|

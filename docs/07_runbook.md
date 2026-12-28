@@ -36,7 +36,7 @@ Airflow tarda cerca de un minuto en migrar la base la primera vez. Si `make up` 
 | `prepare_inputs` | Instala los paquetes de dbt si faltan. Si algún recurso de la API no tiene filas en `raw.api_items`, carga su última ejecución `ok`; si ya las tiene, no lo toca | 5 min |
 | `dbt_build` | Un único `dbt build`, conectado como `etl_writer`: `stg`, `quarantine`, `core`, `marts`, semillas y pruebas | 10 min |
 
-**Las cifras de negocio no cambian de un día a otro.** El generador usa una semilla y una fecha de corte fijas, así que cada construcción repite OTIF, costos y márgenes mientras no se carguen otros datos. Sí cambian los datos de gobierno. Los dashboards pueden tardar hasta una hora en mostrar una construcción nueva, por la caché de Superset.
+**Las cifras de negocio no cambian de un día a otro.** El generador usa una semilla y una fecha de corte fijas, así que cada construcción repite OTIF, costos y márgenes mientras no se carguen otros datos. Sí cambian los datos de gobierno. Los gráficos basados en los marts pueden tardar hasta una hora en mostrar una construcción nueva, por la caché de Superset. Los de `core.fact_shipments` no usan caché y la muestran al momento.
 
 **Base nueva.** La primera carga necesita una ejecución `ok` de cada recurso de la API. Hay que ejecutar antes `dag_ingest_batch` y `dag_ingest_apis`; si no, `prepare_inputs` falla con `sin ejecución ok:` y los recursos que faltan.
 
@@ -70,7 +70,7 @@ docker exec nexora-airflow-scheduler airflow dags test dag_governance_quality <f
 
 **Manifiesto de dbt.** El gobierno lee `dbt/target/manifest.json`. `dbt_build` lo actualiza al terminar, también si dbt acaba con error. No lo actualiza si vence el tiempo límite o si falla `prepare_inputs`: el gobierno usa entonces el anterior. En una instalación nueva todavía no existe y `dag_governance_quality` falla hasta la primera construcción que termine.
 
-**Si se alarga.** Si solo falla `dbt_build` en sus dos intentos, la construcción acaba antes de las 04:00, salvo el día de la primera carga. Si las dos tareas agotan sus intentos son 40 minutos y el gobierno mide lo publicado hasta ese momento.
+**Si se alarga.** Si solo falla `dbt_build` en sus dos intentos, la construcción acaba antes de las 04:00, salvo el día de la primera carga. El caso más largo son 40 minutos: las dos tareas agotan el tiempo del primer intento y necesitan el segundo. El gobierno de las 04:00 mide entonces lo publicado hasta ese momento.
 
 **Construcción manual desde el equipo.** También se conecta como `etl_writer`; la contraseña sale de `.env`:
 
@@ -89,7 +89,7 @@ PATH="$PWD/.venv/bin:$PATH" make dbt-build
 - **Comando:** `airflow dags test dag_build_marts 2026-12-27`, dentro del contenedor del scheduler. La duración es la del comando completo.
 - **Origen de la memoria:** campo `anon` de `memory.stat` del contenedor, leído cada 0,5 s. Incluye el scheduler.
 - **Condiciones:** contenedor limitado a 1280 MiB sin swap, base vacía al empezar y datos `demo`. No hubo cortes por falta de memoria.
-- **Resultado de dbt en los dos casos:** `PASS=420 WARN=12 ERROR=0 TOTAL=432`. Los avisos `WARN` no hacen fallar el DAG.
+- **Resultado de dbt en los dos casos:** `PASS=420 WARN=12 ERROR=0 TOTAL=432`. Los avisos `WARN` no hacen fallar el DAG. Cuando los datos cargados tienen más de 26 horas salen tres más, de las pruebas `assert_*_freshness`: es lo normal con datos fijos.
 
 Son medidas locales; cambian con el equipo y el volumen de datos.
 
