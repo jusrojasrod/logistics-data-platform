@@ -17,7 +17,9 @@ Analytics and data governance platform for a logistics operation: ingestion of t
 
 **[See the results page](https://jusrojasrod.github.io/logistics-data-platform/)** (in Spanish): measurements and screenshots of a one-off rehearsal, with synthetic data. It is not a running service.
 
-![Operations dashboard in Superset with monthly OTIF](assets/screenshots/otif_monthly.png)
+![«Operación» dashboard in Superset: three monthly lines for OTIF, OTD and In Full, and bars of OTIF by customer and by route with the 20 highest values](assets/screenshots/operations_overview.png)
+
+*«Operación» (operations) dashboard in Superset. Screenshot from the rehearsal of 2026-12-28, with synthetic data.*
 
 ## Problem
 
@@ -138,17 +140,23 @@ Count as of 2026-11-23 on the repository, with `find`, `ls`, `dbt ls --resource-
 
 ## Gallery
 
-![Operations dashboard in Superset with monthly OTIF](assets/screenshots/otif_monthly.png)
+The Superset and Airflow screenshots are from the rehearsal of 2026-12-28 on GitHub Actions. The data is synthetic: its values are not business results.
 
-*Operations dashboard in Superset: monthly OTIF over `mart_operations`.*
+![«Operación» dashboard in Superset: three monthly lines for OTIF, OTD and In Full, and bars of OTIF by customer and by route with the 20 highest values](assets/screenshots/operations_overview.png)
 
-![Graph view of the dag_ingest_batch DAG in Airflow](assets/screenshots/airflow_dag_ingest_batch.png)
+*Superset, «Operación» (operations) dashboard, over `mart_operations`. The two bar charts only show the 20 highest values. Rehearsal of 2026-12-28, synthetic data.*
 
-*Airflow, Graph view of `dag_ingest_batch`: the `extract_tms` and `load_erp_files` tasks, with no dependency between them, and the DAG panel with the `0 2 * * *` schedule and the last successful run.*
+![«Comercial y rentabilidad» dashboard in Superset: a note on how to read the amounts and eight monthly line charts of revenue, costs, margin, cost per shipment and invoice accuracy](assets/screenshots/commercial_profitability.png)
+
+*Superset, «Comercial y rentabilidad» (commercial and profitability) dashboard, over `mart_commercial`. Amounts in Colombian pesos (COP). Rehearsal of 2026-12-28, synthetic data.*
+
+![Run of dag_build_marts in Airflow, with the prepare_inputs and dbt_build tasks in Success state](assets/screenshots/airflow_build_marts.png)
+
+*Airflow, manual run of `dag_build_marts`: `prepare_inputs` and `dbt_build` finished successfully. Rehearsal of 2026-12-28, synthetic data.*
 
 ![Lineage of fact_shipments in dbt docs](assets/screenshots/dbt_lineage.png)
 
-*dbt docs, `+fact_shipments+` lineage: TMS and ERP sources, staging, dimensions, `fact_shipments` and what depends on it (financial, incident, tender and event facts, `mart_operations` and singular tests).*
+*dbt docs, `+fact_shipments+` lineage: TMS and ERP sources, staging, dimensions, `fact_shipments` and what depends on it (financial, incident, tender and event facts, `mart_operations` and singular tests). Screenshot of 2026-11-23, earlier than `mart_commercial`, which is why it is not shown.*
 
 ## Indicators
 
