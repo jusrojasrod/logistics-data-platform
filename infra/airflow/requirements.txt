@@ -1,6 +1,14 @@
 # Versiones validadas en la fase 0. Cualquier cambio se prueba con el DAG de humo.
 astronomer-cosmos==1.16.0
-dbt-postgres>=1.8,<2.0
+# dbt fijado a la versión del entorno de desarrollo. dbt-postgres pide
+# dbt-core>=1.8.0rc1 y, sin fijarlo, pip puede instalar una beta.
+dbt-adapters==1.25.0
+dbt-common==1.39.0
+dbt-core==1.12.8
+dbt-core-experimental-parser==2.0.15
+dbt-extractor==0.6.0
+dbt-postgres==1.11.0
+dbt-protos==1.0.615
 psycopg[binary]>=3.2,<4
 pydantic>=2.7,<3
 pymongo>=4.8,<5
