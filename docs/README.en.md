@@ -15,6 +15,8 @@ Analytics and data governance platform for a logistics operation: ingestion of t
 
 > **Notice:** Nexora Logística is a fictitious company created for this project. All data is synthetic. No information from real companies or people is used.
 
+**[See the results page](https://jusrojasrod.github.io/logistics-data-platform/)** (in Spanish): measurements and screenshots of a one-off rehearsal, with synthetic data. It is not a running service.
+
 ![Operations dashboard in Superset with monthly OTIF](assets/screenshots/otif_monthly.png)
 
 ## Problem
@@ -47,23 +49,22 @@ flowchart LR
         STG["stg"]
         QUA["quarantine"]
         CORE["core"]
-        MARTS["marts"]
+        MARTS["marts: operations, commercial and governance"]
         META["meta"]
     end
     TMS & ERP & CRM --> BATCH
     API --> CLIENT --> MONGO --> RAW
     BATCH --> RAW & META
-    AIRFLOW{{"Airflow"}} --> BATCH & CLIENT
-    RAW --> STG --> CORE --> MARTS --> SUPERSET["Superset"]
+    AIRFLOW{{"Airflow"}} --> BATCH & CLIENT & DBT
+    RAW --> STG --> CORE --> MARTS --> SUPERSET["Superset: roles and RLS"]
+    META --> MARTS
     STG --> QUA
     DBT{{"dbt"}} --> STG & CORE & MARTS
     GPS["GPS telemetry"] -.-> RP["Streaming with Redpanda"] -.-> RAW
-    CORE -.-> MKT["Commercial and governance marts"]
-    SUPERSET -.-> RLS["Roles and RLS"]
     MARTS -.-> PBI["Power BI"]
 ```
 
-Solid lines work today; dotted lines are extensions not yet in `main`. The layers and their contracts are described in [`04_architecture.md`](04_architecture.md).
+Solid lines work today; dotted lines are extensions not yet in `main`; for Power BI there is only a [documentation annex](08_powerbi_mapping.md). The layers and their contracts are described in [`04_architecture.md`](04_architecture.md).
 
 ### Stack
 
@@ -84,13 +85,18 @@ Solid lines work today; dotted lines are extensions not yet in `main`. The layer
 - **Batch ingestion.** Incremental extraction from `tms` to `raw` by a per-table watermark ([`watermark.py`](../src/nexora/ingestion/batch/watermark.py)) and loading of the ERP and CRM files with a hash registry, first the main folder and then the late files ([`loaders.py`](../src/nexora/ingestion/batch/loaders.py)). Re-running an ingestion without source changes inserts no rows, and `raw` is append-only. The daily DAG [`dag_ingest_batch`](../airflow/dags/dag_ingest_batch.py), paused on creation, runs both paths.
 - **API ingestion.** Simulated TMS API with Bearer token, pagination, and deterministic faults and schema changes ([`app.py`](../src/nexora/generators/api/app.py)); HTTP client with retries, backoff, `Retry-After` and rate limiting ([`client.py`](../src/nexora/ingestion/api/client.py)); schema-change detection that blocks the run ([`drift.py`](../src/nexora/ingestion/api/drift.py)); landing of the raw payload in MongoDB ([`landing.py`](../src/nexora/ingestion/api/landing.py)) and the hourly DAG [`dag_ingest_apis`](../airflow/dags/dag_ingest_apis.py), paused on creation. dbt types the resources in [`staging/api`](../dbt/models/staging/api) and publishes the valid items in `core_api__*` ([`core_api__shipments.sql`](../dbt/models/core/api/core_api__shipments.sql)).
 - **Staging and quarantine.** The TMS, ERP and API domains type, deduplicate and validate in staging ([`stg_tms__shipments_validated.sql`](../dbt/models/staging/tms/stg_tms__shipments_validated.sql)) and move rejected rows to `quarantine`, with rule and reason ([`quarantine/shipments.sql`](../dbt/models/quarantine/shipments.sql)).
-- **Shipments core and mart.** Customer, carrier, route, service type and date dimensions; the fact [`fact_shipments`](../dbt/models/core/facts/fact_shipments.sql) and the daily mart [`mart_operations`](../dbt/models/marts/operations/mart_operations.sql), with the OTIF, OTD and In Full counts, reconciled with the fact by a dbt test ([`assert_mart_reconciles_fact_shipments.sql`](../dbt/tests/assert_mart_reconciles_fact_shipments.sql)).
+- **Shipments core.** Customer, carrier, route, service type and date dimensions, and the fact [`fact_shipments`](../dbt/models/core/facts/fact_shipments.sql), with one row per shipment.
 - **Operational core.** SCD2 dimensions with inferred member [`dim_vehicle`](../dbt/models/core/dimensions/dim_vehicle.sql) and [`dim_driver`](../dbt/models/core/dimensions/dim_driver.sql); facts for trips ([`fact_trips`](../dbt/models/core/facts/fact_trips.sql)), shipment events ([`fact_shipment_events`](../dbt/models/core/facts/fact_shipment_events.sql)) and fuel ([`fact_fuel_transactions`](../dbt/models/core/facts/fact_fuel_transactions.sql)); a shipment–trip bridge table that allocates the trip's empty kilometres by weight or volume times loaded kilometres, or in equal parts ([`bridge_shipment_trip`](../dbt/models/core/bridge/bridge_shipment_trip.sql)).
 - **Financial core.** SCD2 tariffs ([`dim_tariff`](../dbt/models/core/dimensions/dim_tariff.sql)); invoicing per invoice line with its payment ([`fact_invoices`](../dbt/models/core/facts/fact_invoices.sql)), carrier settlements ([`fact_carrier_settlements`](../dbt/models/core/facts/fact_carrier_settlements.sql)) and costs per shipment and component ([`fact_shipment_costs`](../dbt/models/core/facts/fact_shipment_costs.sql)), with amounts in their original currency.
 - **Incidents and tenders.** Facts for carrier incidents ([`fact_carrier_incidents`](../dbt/models/core/facts/fact_carrier_incidents.sql)) and load tenders with their response ([`fact_carrier_tenders`](../dbt/models/core/facts/fact_carrier_tenders.sql)), linked to `fact_shipments` and `dim_carrier`.
-- **BI.** Operations dashboard in Superset ([`operations_overview.yaml`](../dashboards/superset/dashboards/operations_overview.yaml)) with monthly OTIF ([`otif_monthly.yaml`](../dashboards/superset/charts/otif_monthly.yaml)), versioned as YAML and importable with `make import-superset` ([`import_superset.sh`](../scripts/import_superset.sh)), over a read-only connection. Dashboard labels, like the documents in `docs/`, are in Spanish.
+- **Three marts.** [`mart_operations`](../dbt/models/marts/operations/mart_operations.sql), daily, with the OTIF, OTD and In Full counts; [`mart_commercial`](../dbt/models/marts/commercial/mart_commercial.sql), monthly and by currency, without conversion, with revenue, costs and their counts; and [`mart_governance`](../dbt/models/marts/governance/mart_governance.sql), with the freshness, documentation and runs of the API datasets. Three dbt tests reconcile them with their sources ([operations](../dbt/tests/assert_mart_reconciles_fact_shipments.sql), [commercial](../dbt/tests/assert_mart_commercial_reconciles.sql), [governance](../dbt/tests/assert_mart_governance_reconciles.sql)).
+- **Daily build.** [`dag_build_marts`](../airflow/dags/dag_build_marts.py) builds and tests the whole dbt project with a single `dbt build`, scheduled at 03:30.
+- **Governance and quality.** [`dag_governance_quality`](../airflow/dags/dag_governance_quality.py), scheduled at 04:00, writes to `meta` the catalog, the technical and business lineage, the result of 17 quality rules, the DQ Score and the alerts. Drivers' personal data is published masked ([`dim_driver`](../dbt/models/core/dimensions/dim_driver.sql)) and the [access matrix](05_governance_policy.md#6-matriz-de-accesos) is checked with [`check_access_matrix.py`](../scripts/check_access_matrix.py).
+- **Archive and backups.** [`dag_archive_raw`](../airflow/dags/dag_archive_raw.py) exports to Parquet every month the `raw` partitions older than six months, without deleting rows. [`dag_backup_postgres`](../airflow/dags/dag_backup_postgres.py) dumps the three databases every week to a local folder, with manifests, and keeps 30 days. Both have a test restore ([runbook, §5.2](07_runbook.md#52-restauración-de-prueba) and [§6.4](07_runbook.md#64-restauración-de-prueba), in Spanish).
+- **Seven DAGs.** The six above are paused on creation and record every run in `meta.pipeline_runs`; the seventh, [`dag_smoke`](../airflow/dags/dag_smoke.py), only checks the environment.
+- **BI.** Four dashboards in Superset with 20 charts: [«Operación»](../dashboards/superset/dashboards/operations_overview.yaml) (operations), [«Comercial y rentabilidad»](../dashboards/superset/dashboards/commercial_profitability.yaml) (commercial and profitability), [«Calidad y gobierno»](../dashboards/superset/dashboards/data_quality.yaml) (quality and governance) and [«Mi operación»](../dashboards/superset/dashboards/my_operations.yaml) (my operation). [Five roles](../dashboards/superset/roles.yaml) decide who sees each one, and [one RLS rule](../dashboards/superset/rls/carrier_external.yaml) limits each carrier to its own shipments. Everything is versioned as YAML, imported with `make import-superset` ([`import_superset.sh`](../scripts/import_superset.sh)) and read over a read-only connection. The DQ Score is not shown in «Calidad y gobierno» yet: its chart has no data on purpose. Dashboard labels, like the documents in `docs/`, are in Spanish.
 - **CI and structure.** GitHub Actions runs ruff, black, pytest, `dbt parse` and the structure check ([`ci.yml`](../.github/workflows/ci.yml)); a second workflow ([`structure-guard.yml`](../.github/workflows/structure-guard.yml)) enforces the path allowlist of [`verify_structure.py`](../scripts/verify_structure.py). sqlfluff runs locally with `make lint` and in pre-commit.
-- **Rehearsal on GitHub Actions.** The [`platform-rehearsal.yml`](../.github/workflows/platform-rehearsal.yml) workflow, started only by hand, brings the platform up from scratch on a temporary machine, runs the ingestion, dbt and the quality measurement with Airflow, and prepares a static page with the measurements and screenshots of Superset and Airflow. **It is a one-off rehearsal, not production or continuous operation:** the machine is destroyed at the end and no service stays up. The rehearsal of 2026-12-28 finished without errors, with 12 dbt warnings and 4 of 17 quality rules below their threshold and another without data ([measurements, in Spanish](../benchmarks/results/actions_rehearsal.md)). Results are published at <https://jusrojasrod.github.io/logistics-data-platform/> only once approved; until the first approval, that address returns 404. How to start and approve it: [runbook, §2.2, in Spanish](07_runbook.md#22-ensayo-en-github-actions).
+- **Rehearsal on GitHub Actions.** The [`platform-rehearsal.yml`](../.github/workflows/platform-rehearsal.yml) workflow, started only by hand, brings the platform up from scratch on a temporary machine, runs the ingestion, dbt and the quality measurement with Airflow, and prepares a static page with the measurements and screenshots of Superset and Airflow. **It is a one-off rehearsal, not production or continuous operation:** the machine is destroyed at the end and no service stays up. The rehearsal of 2026-12-28 finished without errors, with 12 dbt warnings and 4 of 17 quality rules below their threshold and another without data ([measurements, in Spanish](../benchmarks/results/actions_rehearsal.md)). The [public page](https://jusrojasrod.github.io/logistics-data-platform/) only changes when the publication of a rehearsal is approved. How to start and approve it: [runbook, §2.2, in Spanish](07_runbook.md#22-ensayo-en-github-actions).
 - **Measurements.** Time, memory and disk of the generator and the batch ingestion, in [`tms_generator_scale.md`](../benchmarks/results/tms_generator_scale.md) and [`erp_crm_generator_scale.md`](../benchmarks/results/erp_crm_generator_scale.md).
 
 ## Measured results
@@ -148,8 +154,8 @@ Count as of 2026-11-23 on the repository, with `find`, `ls`, `dbt ls --resource-
 
 | Indicator | Calculation | Measurement |
 |---|---|---|
-| OTIF, OTD, In Full | `mart_operations` and operations dashboard | to be measured |
-| Cost per shipment, gross margin | pending (the facts exist, the mart is missing) | to be measured |
+| OTIF, OTD, In Full | `mart_operations` and «Operación» dashboard | to be measured |
+| Cost per shipment, gross margin | `mart_commercial` and «Comercial y rentabilidad» dashboard | to be measured |
 | Deadhead and fleet utilization | pending | to be measured |
 | Data quality (DQ Score) | [`dag_governance_quality`](../airflow/dags/dag_governance_quality.py) | measured in two separate runs, which do not indicate an improvement: 70.0000 on 2026-12-21 ([details](06_quality_rules.md#54-resultados)) and 80 on 2026-12-28 ([rehearsal](../benchmarks/results/actions_rehearsal.md)), each over 815 916 evaluated rows. Rejection rate, reported separately: to be measured |
 | Query performance | reference query in `benchmarks/queries/` | to be measured |
@@ -176,10 +182,15 @@ Count as of 2026-11-23 on the repository, with `find`, `ls`, `dbt ls --resource-
 
 - Local environment, synthetic generator and batch ingestion ([`dag_ingest_batch.py`](../airflow/dags/dag_ingest_batch.py)).
 - API ingestion with landing in MongoDB, its own staging and core ([`dag_ingest_apis.py`](../airflow/dags/dag_ingest_apis.py)).
-- Staging with quarantine, shipments core and operations mart ([`mart_operations.sql`](../dbt/models/marts/operations/mart_operations.sql)).
+- Staging with quarantine and shipments core ([`fact_shipments.sql`](../dbt/models/core/facts/fact_shipments.sql)).
 - Operational core: SCD2 fleet, trips, events, fuel and bridge table ([`bridge_shipment_trip.sql`](../dbt/models/core/bridge/bridge_shipment_trip.sql)).
 - Financial core, incidents and tenders ([`fact_invoices.sql`](../dbt/models/core/facts/fact_invoices.sql), [`fact_carrier_tenders.sql`](../dbt/models/core/facts/fact_carrier_tenders.sql)).
-- Operations dashboard, CI and scale measurements ([`operations_overview.yaml`](../dashboards/superset/dashboards/operations_overview.yaml), [`ci.yml`](../.github/workflows/ci.yml), [`tms_generator_scale.md`](../benchmarks/results/tms_generator_scale.md)).
+- Operations, commercial and governance marts, with a daily build ([`dag_build_marts.py`](../airflow/dags/dag_build_marts.py)).
+- Four dashboards, five roles and RLS in Superset ([`dashboards/superset/`](../dashboards/superset/README.md)).
+- Data governance: catalog and lineage in `meta`, personal data masking, access matrix and first DQ Score measurements ([`05_governance_policy.md`](05_governance_policy.md), [`06_quality_rules.md`](06_quality_rules.md)).
+- `raw` archive in Parquet and local backups with a test restore ([`dag_archive_raw.py`](../airflow/dags/dag_archive_raw.py), [`dag_backup_postgres.py`](../airflow/dags/dag_backup_postgres.py)).
+- Power BI documentation annex ([`08_powerbi_mapping.md`](08_powerbi_mapping.md)).
+- CI, rehearsal on GitHub Actions and scale measurements ([`ci.yml`](../.github/workflows/ci.yml), [`platform-rehearsal.yml`](../.github/workflows/platform-rehearsal.yml), [`tms_generator_scale.md`](../benchmarks/results/tms_generator_scale.md)).
 
 ### In progress
 
@@ -187,25 +198,37 @@ Count as of 2026-11-23 on the repository, with `find`, `ls`, `dbt ls --resource-
 
 ### Pending
 
-- Commercial and governance marts, financial KPIs and carrier scorecard.
-- Quality (DQ Score) and freshness baseline, and query benchmark.
-- Commercial and governance dashboards, roles and RLS in Superset, access through Cloudflare Tunnel and Access, and the Power BI documentation annex.
-- Data governance: catalog and lineage in `meta`, PII classification and masking, retention by layer and access matrix.
-- Deployment on Oracle Cloud, CD, backups and observability.
+- DQ Score in the «Calidad y gobierno» dashboard.
+- Carrier scorecard.
+- Measured query benchmark: the [protocol](09_performance.md) exists, with no published times.
+- Published measurements of OTIF, costs, margin, freshness and rejection rate.
+- Retention-based deletion in PostgreSQL: today `raw` is archived without deleting rows.
+- Deployment on Oracle Cloud and CD. Access will be private.
 - Extension: GPS telemetry streaming with Redpanda and an ETA prediction model.
 
 ## Quick start
 
 ```bash
-cp .env.example .env        # fill in local secrets
-make up                     # postgres, mongo, airflow
-make ps
-make data                   # synthetic data in data/demo (default profile)
+python3 -m venv .venv && .venv/bin/pip install -e .
+cp .env.example .env        # fill in local secrets and set AIRFLOW_UID to the output of `id -u`
+mkdir -p data/archive data/backups
+make up                     # postgres, mongo, airflow and simulated API
 make up-bi                  # adds superset and redis
-make import-superset        # imports the versioned dashboard
+make ps
+NEXORA_PG_DSN=postgresql://etl_writer@127.0.0.1:5432/nexora bash scripts/seed_db.sh demo
+docker exec nexora-airflow-scheduler airflow dags test dag_ingest_batch "$(date +%F)"
+docker exec nexora-airflow-scheduler airflow dags test dag_ingest_apis "$(date +%F)"
+docker exec nexora-airflow-scheduler airflow dags test dag_build_marts "$(date +%F)"
+docker exec nexora-airflow-scheduler airflow dags test dag_governance_quality "$(date +%F)"
+make import-superset        # imports the four dashboards
 ```
 
-`make data SCALE=local` generates the `local` profile in `data/local`. Publishing to `tms`, extraction to `raw`, file loading and dbt operation are in the [runbook](07_runbook.md); `make dbt-build` builds and tests the models. Airflow runs at `http://localhost:8080` and Superset at `http://localhost:8088`. No service is exposed outside the local machine.
+- **Secrets.** `AIRFLOW_FERNET_KEY` and `SUPERSET_SECRET_KEY` are empty: `.env.example` has the command that generates each one. The password inside `NEXORA_MONGO_APP_DSN` must be the one in `MONGO_APP_PASSWORD`.
+- **Data.** `scripts/seed_db.sh demo` generates the synthetic data, publishes it to `tms` and loads the ERP and CRM files into `raw`. The DAGs load the rest and build the marts; without them, the dashboards are empty. `make data SCALE=local` only generates files.
+- **DAGs.** They are paused on creation; `dags test` runs them once without activating them. The [rehearsal on GitHub Actions](07_runbook.md#22-ensayo-en-github-actions) follows this same order, but activates them and starts them with `trigger`.
+- **Access.** Airflow runs at `http://localhost:8080` and Superset at `http://localhost:8088`. No service is exposed outside the local machine.
+
+Daily operation, reprocessing and backups are in the [runbook](07_runbook.md), in Spanish.
 
 ## Structure
 
@@ -222,7 +245,7 @@ tests/         unit and integration
 
 ## Documentation
 
-[Business context](01_business_context.md) · [KPI catalog](02_kpi_catalog.md) · [Data dictionary](03_data_dictionary.md) · [Architecture](04_architecture.md) · [Data governance](05_governance_policy.md) · [Quality rules](06_quality_rules.md) · [Runbook](07_runbook.md)
+[Business context](01_business_context.md) · [KPI catalog](02_kpi_catalog.md) · [Data dictionary](03_data_dictionary.md) · [Architecture](04_architecture.md) · [Data governance](05_governance_policy.md) · [Quality rules](06_quality_rules.md) · [Runbook](07_runbook.md) · [Power BI mapping](08_powerbi_mapping.md) · [Performance and benchmark](09_performance.md)
 
 ## License
 
