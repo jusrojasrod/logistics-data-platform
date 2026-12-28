@@ -1316,6 +1316,14 @@ El registro crea estas dos tablas en `meta` en la primera ejecución, con el usu
 
 La frescura de cada dataset es `now() - max(ingested_at)` de su `endpoint` en `raw.api_payloads`, en minutos, y se compara con `freshness_slo_minutes` de `meta.datasets`. La consulta canónica está en `python -m nexora.ingestion.api.cli freshness`, que imprime una línea por dataset con sus minutos y su SLO. El mismo CLI expone `extract` para una fuente y `verify-keys` para contrastar las claves naturales de los tres recursos de `tms` con su tabla de origen; `verify-keys` falla si esa tabla está vacía, en lugar de comparar `0 = 0`.
 
+**Ejecuciones a medias.** Las páginas de `tms` se aterrizan según llegan. Si la extracción falla a mitad:
+
+- Las páginas ya recibidas quedan en `raw.api_payloads` con su `run_id`. La fila de `meta.api_runs` queda en `failed`, con esas páginas y elementos en `pages` y `documents`.
+- El drift se registra al terminar el recorrido, así que una ejecución `failed` no deja filas en `meta.api_schema_drift` aunque alguna de sus páginas lo tenga.
+- `freshness` también cuenta esas páginas, porque no mira el estado de la ejecución: un dataset puede salir dentro de su SLO con la última extracción en `failed`.
+
+**Qué ejecución se expone.** La primera carga (`nexora.ingestion.api.initial_load`, la que usa `dag_build_marts`) solo elige ejecuciones `ok`. En cambio, `python -m nexora.ingestion.api.expose expose --run-id <id>` acepta una ejecución en cualquier estado, también `failed` o `blocked`, y no lo comprueba (§12.1). Antes de exponer a mano hay que ver su `status` en `meta.api_runs` y usar solo una `ok`.
+
 ### 11.5 Acceso y secretos
 
 El cliente, el runner y la CLI se conectan a MongoDB con `NEXORA_MONGO_APP_DSN` (usuario `nexora_app`, `authSource=admin`) y a PostgreSQL con `NEXORA_PG_DSN`. El mock exige `NEXORA_API_TOKEN` para servir `/v1/*` y deja `/health` sin token para el healthcheck. El token, su rotación y el usuario de aplicación están descritos en [`05_governance_policy.md`](05_governance_policy.md) §10.
