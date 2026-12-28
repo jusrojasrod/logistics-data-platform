@@ -151,7 +151,7 @@ Conteo del 2026-11-23 sobre el repositorio, con `find`, `ls`, `dbt ls --resource
 | OTIF, OTD, In Full | `mart_operations` y dashboard de operación | por medir |
 | Costo por envío, margen bruto | pendiente (los hechos existen, falta el mart) | por medir |
 | Deadhead y utilización de flota | pendiente | por medir |
-| Calidad del dato (DQ Score) | pendiente | por medir |
+| Calidad del dato (DQ Score) | [`dag_governance_quality`](airflow/dags/dag_governance_quality.py) | medido en dos ejecuciones distintas, que no indican una mejora: 70.0000 el 2026-12-21 ([detalle](docs/06_quality_rules.md#54-resultados)) y 80 el 2026-12-28 ([ensayo](benchmarks/results/actions_rehearsal.md)), cada una sobre 815 916 filas evaluadas. Tasa de rechazo, aparte: por medir |
 | Rendimiento de consultas | consulta de referencia en `benchmarks/queries/` | por medir |
 | Escala del generador y de la ingesta batch | generación, publicación, extracción y carga | medida en [`benchmarks/results/`](benchmarks/results/) |
 

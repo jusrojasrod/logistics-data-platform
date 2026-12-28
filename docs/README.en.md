@@ -151,7 +151,7 @@ Count as of 2026-11-23 on the repository, with `find`, `ls`, `dbt ls --resource-
 | OTIF, OTD, In Full | `mart_operations` and operations dashboard | to be measured |
 | Cost per shipment, gross margin | pending (the facts exist, the mart is missing) | to be measured |
 | Deadhead and fleet utilization | pending | to be measured |
-| Data quality (DQ Score) | pending | to be measured |
+| Data quality (DQ Score) | [`dag_governance_quality`](../airflow/dags/dag_governance_quality.py) | measured in two separate runs, which do not indicate an improvement: 70.0000 on 2026-12-21 ([details](06_quality_rules.md#54-resultados)) and 80 on 2026-12-28 ([rehearsal](../benchmarks/results/actions_rehearsal.md)), each over 815 916 evaluated rows. Rejection rate, reported separately: to be measured |
 | Query performance | reference query in `benchmarks/queries/` | to be measured |
 | Scale of the generator and the batch ingestion | generation, publishing, extraction and loading | measured in [`benchmarks/results/`](../benchmarks/results/) |
 
