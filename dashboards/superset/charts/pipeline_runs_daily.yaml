@@ -28,9 +28,9 @@ params:
   comparison_type: values
   annotation_layers: []
   x_axis_title: Día
-  x_axis_title_margin: 15
+  x_axis_title_margin: 35
   y_axis_title: Ejecuciones
-  y_axis_title_margin: 50
+  y_axis_title_margin: 70
   y_axis_title_position: Left
   seriesType: bar
   show_legend: true

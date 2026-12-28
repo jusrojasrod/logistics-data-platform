@@ -20,6 +20,9 @@ params:
     operator: TEMPORAL_RANGE
     comparator: No filter
     expressionType: SIMPLE
+  - clause: HAVING
+    expressionType: SQL
+    sqlExpression: SUM(invoice_line_count + settlement_line_count + shipment_cost_line_count) > 0
   order_desc: true
   row_limit: 10000
   truncate_metric: true
@@ -27,9 +30,9 @@ params:
   comparison_type: values
   annotation_layers: []
   x_axis_title: Mes
-  x_axis_title_margin: 15
+  x_axis_title_margin: 35
   y_axis_title: Margen bruto %
-  y_axis_title_margin: 50
+  y_axis_title_margin: 70
   y_axis_title_position: Left
   seriesType: line
   markerEnabled: true
