@@ -2,8 +2,8 @@
 
 The catalog has one row per gold table (21 of ``core`` + 3 of ``marts`` = 24)
 in ``meta.catalog_tables`` and one row per column in ``meta.catalog_columns``:
-the 380 columns of ``core``/``marts`` plus the four PII columns of
-``raw.contacts`` (``is_gold = false``), 384 in total.
+the 383 columns of ``core``/``marts`` plus the four PII columns of
+``raw.contacts`` (``is_gold = false``), 387 in total.
 
 Sources, without invented values:
 

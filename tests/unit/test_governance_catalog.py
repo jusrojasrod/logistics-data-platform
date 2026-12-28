@@ -1,7 +1,7 @@
 """Pruebas del catálogo de gobierno y del DDL de las tablas derivadas de ``meta``.
 
 Sin base de datos: las columnas de ``information_schema`` se simulan con una
-instantánea de las 24 tablas de ``core``/``marts`` (380 columnas) y las de
+instantánea de las 24 tablas de ``core``/``marts`` (383 columnas) y las de
 ``raw.contacts``; el manifiesto se simula con las descripciones mínimas.
 """
 
@@ -115,7 +115,7 @@ GOLD_COLUMNS: dict[tuple[str, str], str] = {
     (
         "marts",
         "mart_operations",
-    ): "pickup_date customer_key route_key closed_shipments otif_shipments on_time_shipments in_full_shipments",
+    ): "pickup_date customer_key route_key customer_id route_id closed_shipments otif_shipments on_time_shipments in_full_shipments route_label",
 }
 
 RAW_CONTACTS_COLUMNS: str = (
@@ -161,9 +161,9 @@ def built() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     return catalog.build_catalog(list(GOLD_COLUMNS), information_schema_columns(), documented())
 
 
-def test_snapshot_has_24_tables_and_380_columns() -> None:
+def test_snapshot_has_24_tables_and_383_columns() -> None:
     assert len(GOLD_COLUMNS) == 24
-    assert sum(len(names.split()) for names in GOLD_COLUMNS.values()) == 380
+    assert sum(len(names.split()) for names in GOLD_COLUMNS.values()) == 383
     assert {s for s, _ in GOLD_COLUMNS} == {"core", "marts"}
     assert sum(1 for s, _ in GOLD_COLUMNS if s == "core") == 21
 
@@ -173,13 +173,13 @@ def test_grain_map_covers_the_24_gold_tables_with_non_empty_grain() -> None:
     assert all(grain.strip() for grain in catalog.GRAINS.values())
 
 
-def test_catalog_has_24_tables_and_384_columns(built) -> None:
+def test_catalog_has_24_tables_and_387_columns(built) -> None:
     tables, columns = built
     assert len(tables) == 24
-    assert len(columns) == 384
+    assert len(columns) == 387
     gold = [row for row in columns if row["is_gold"]]
     raw = [row for row in columns if not row["is_gold"]]
-    assert len(gold) == 380
+    assert len(gold) == 383
     assert len(raw) == 4
     assert {(row["table_schema"], row["table_name"]) for row in raw} == {("raw", "contacts")}
     assert all(row["grain"].strip() for row in tables)
@@ -190,7 +190,7 @@ def test_catalog_ignores_non_pii_raw_columns() -> None:
         list(GOLD_COLUMNS), information_schema_columns(include_all_raw=True), documented()
     )
     assert len(tables) == 24
-    assert len(columns) == 384
+    assert len(columns) == 387
 
 
 def test_exactly_eight_pii_fields_restricted(built) -> None:
