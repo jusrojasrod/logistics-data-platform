@@ -96,7 +96,9 @@ ACCESS_COPIED=""
 cleanup() {
     rm -rf "${WORK_DIR}"
     if [[ -n "${REMOTE_COPIED}" ]]; then
-        docker exec "${CONTAINER}" rm -f "${REMOTE_ZIP}" > /dev/null 2>&1 || true
+        # Con -u 0: `docker cp` conserva el uid del anfitrión y, por el sticky bit
+        # de /tmp, el usuario `superset` no puede borrar un archivo de otro uid.
+        docker exec -u 0 "${CONTAINER}" rm -f "${REMOTE_ZIP}" > /dev/null 2>&1 || true
     fi
     if [[ -n "${ACCESS_COPIED}" ]]; then
         docker exec "${CONTAINER}" rm -rf "${SUPERSET_ACCESS_DIR}" > /dev/null 2>&1 || true
@@ -143,7 +145,9 @@ run_access() {
             echo "Error: define SUPERSET_BI_TEST_PASSWORD para aplicar accesos" >&2
             exit 1
         fi
-        env_args=(-e "SUPERSET_BI_TEST_PASSWORD=${SUPERSET_BI_TEST_PASSWORD}")
+        # Solo el nombre: el valor viaja por el entorno y no queda en argv.
+        export SUPERSET_BI_TEST_PASSWORD
+        env_args=(-e SUPERSET_BI_TEST_PASSWORD)
     fi
     docker exec -i "${env_args[@]}" "${CONTAINER}" \
         /app/.venv/bin/python "${SUPERSET_ACCESS_DIR}/superset_access.py" \
@@ -365,7 +369,8 @@ with app.app_context():
         print(f"Sobrescritos {len(names)} {folder}: {', '.join(names)}")
 PY
 
-docker exec "${CONTAINER}" rm -f "${REMOTE_ZIP}"
+# Con -u 0 por el mismo motivo que en cleanup.
+docker exec -u 0 "${CONTAINER}" rm -f "${REMOTE_ZIP}"
 REMOTE_COPIED=""
 
 # La URI viaja por variable de entorno para no aparecer en la salida.
