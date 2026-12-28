@@ -34,7 +34,7 @@ def _dbt(*statuses: str) -> dict[str, Any]:
         "metadata": {"generated_at": "2026-12-28T00:00:00Z", "dbt_version": "1.12.8"},
         "elapsed_time": 12.34,
         "results": [
-            {"unique_id": f"model.nexora.m{number}", "status": status}
+            {"unique_id": f"model.nexora.m{number}", "status": status, "failures": 4}
             for number, status in enumerate(statuses)
         ],
     }
@@ -96,6 +96,7 @@ def test_dbt_warnings_pass_and_empty_results_do_not() -> None:
     summary, problems = checks.dbt_summary(_dbt("success", "pass", "warn"))
     assert problems == []
     assert (summary["total"], summary["seconds"]) == (3, 12.3)
+    assert summary["warnings"] == [{"name": "m2", "failures": 4}]
     assert checks.dbt_summary(_dbt())[1] == ["dbt: run_results.json no tiene resultados"]
 
 

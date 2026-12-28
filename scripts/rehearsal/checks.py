@@ -240,6 +240,11 @@ def dbt_summary(data: Mapping[str, Any]) -> tuple[Row, list[str]]:
         "seconds": round(float(data["elapsed_time"]), 1),
         "total": len(results),
         "statuses": dict(sorted(counts.items())),
+        "warnings": [
+            {"name": str(item["unique_id"]).split(".")[2], "failures": item.get("failures")}
+            for item in results
+            if item["status"] == "warn"
+        ],
     }
     return summary, failed if results else ["dbt: run_results.json no tiene resultados"]
 
