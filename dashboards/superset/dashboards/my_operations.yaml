@@ -2,7 +2,7 @@ dashboard_title: Mi operación
 description: >-
   Vista acotada para Carrier_Externo: tabla de detalle de los envíos con
   identificador, fechas, banderas de cierre, puntualidad, completitud y OTIF,
-  y claves de carrier y ruta. La visibilidad por carrier la aplica la regla
+  y códigos de carrier y ruta. La visibilidad por carrier la aplica la regla
   RLS del rol.
 css: ''
 slug: my-operations
