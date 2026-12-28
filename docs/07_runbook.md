@@ -93,6 +93,54 @@ PATH="$PWD/.venv/bin:$PATH" make dbt-build
 
 Son medidas locales; cambian con el equipo y el volumen de datos.
 
+### 2.2 Ensayo en GitHub Actions
+
+El workflow [`platform-rehearsal.yml`](../.github/workflows/platform-rehearsal.yml) levanta la plataforma desde cero en una máquina temporal de GitHub, ejecuta los DAGs `dag_ingest_batch`, `dag_ingest_apis`, `dag_build_marts` y `dag_governance_quality`, importa los dashboards, comprueba los resultados y prepara una página con medidas y capturas.
+
+**Es un ensayo puntual. No es producción ni operación continua:**
+
+- Solo se lanza a mano, no tiene horario y la máquina se destruye al terminar. No conserva datos.
+- Los DAGs quedan registrados como `manual`, así que no cuentan para medir la tasa de éxito de las ejecuciones programadas: sigue por medir.
+- Superset, Airflow y las bases no se exponen. Solo se publica la página, que es estática.
+
+**Preparación, una sola vez,** en la página del repositorio en GitHub:
+
+1. `Settings` → `Secrets and variables` → `Actions`: los secretos `DOCKERHUB_USERNAME` y `DOCKERHUB_TOKEN`, los mismos del CI.
+2. `Settings` → `Pages` → `Build and deployment` → `Source`: `GitHub Actions`.
+3. `Settings` → `Environments` → `github-pages`: en `Required reviewers`, la persona que aprueba; en `Deployment branches and tags`, solo `main`. **Sin revisor, la página se publicaría sin pedir permiso.**
+
+**Lanzar.**
+
+1. Si hay una publicación pendiente de un ensayo anterior, rechazarla: en ese run, `Review deployments` → `github-pages` → `Reject`. Si no, sigue ocupando el turno y se podría aprobar por error una página antigua.
+2. `Actions` → `platform-rehearsal` → `Run workflow`, rama `main`, con la casilla del fallo sin marcar. Siempre se lanza uno nuevo; no se usa `Re-run`.
+
+El job `rehearsal` tardó unos 21 minutos en la suma de sus fases el 2026-12-28 ([medidas](../benchmarks/results/actions_rehearsal.md)). Su límite es de 270 minutos.
+
+**Revisar y aprobar.** Con `rehearsal` en verde, `publish` queda esperando:
+
+1. En el run, descargar el artefacto `rehearsal-page`, abrir `index.html` y mirar las cinco capturas. Un gráfico con ejes pero sin puntos no se detecta de forma automática. «DQ Score (sin datos)» sale vacío a propósito.
+2. Si está bien: `Review deployments` → `github-pages` → `Approve and deploy`. La página queda en <https://jusrojasrod.github.io/logistics-data-platform/>; hasta la primera aprobación, esa dirección responde 404.
+3. Si no está bien: `Review deployments` → `github-pages` → `Reject`.
+
+El artefacto dura 7 días: pasado ese plazo hay que lanzar otro ensayo. Un ensayo fallido no publica nada y la página anterior sigue igual, con su fecha.
+
+**Leer un fallo.** El paso en rojo dice qué fase falló. El resumen del run sale también cuando algo falla, con la duración, el disco y la memoria de cada fase.
+
+| Señal | Qué significa | Qué hacer |
+|---|---|---|
+| `SIN ESPACIO`, código 75 | Quedaba menos de 1 GiB libre y la fase se detuvo | Mirar en el resumen qué fase aumentó el disco |
+| `TIEMPO AGOTADO`, código 124 | La fase pasó su límite | Buscar en su registro la última línea escrita |
+| `<dag>: failed` | Un DAG falló | Debajo están las últimas líneas de cada tarea fallida |
+| `checks:` | Una comprobación no se cumple: DAGs, dbt, conteos, calidad o contenedores | La línea dice cuál |
+| `capture:` con `fallos: N` | Una o más páginas no se pudieron capturar | Al final están todas; las imágenes, en el artefacto `capture-diagnostics` |
+| `secret_scan:` con coincidencias | Una contraseña del ensayo aparece en un registro, en el resumen o en la página | No se sube nada. Corregir la causa antes de repetir |
+
+Las contraseñas del ensayo se crean en cada ejecución y desaparecen con la máquina; en los registros salen como `***`.
+
+**Comprobar que un fallo no publica.** Lanzar desde `main` con la casilla del fallo marcada (`simulate_failure`): `rehearsal` termina en rojo, `publish` no se ejecuta y no se sube ningún artefacto.
+
+**Retirar la página.** `Settings` → `Pages` → `Unpublish site`.
+
 ## 3. Diagnóstico por síntoma
 
 | Síntoma | Revisar | Acción |

@@ -138,6 +138,8 @@ Los detalles y alternativas están en [`adr/`](adr/).
 
 ## 6. Entornos
 
+Aparte de estos entornos, la plataforma se puede ensayar en una máquina temporal de GitHub Actions ([`platform-rehearsal.yml`](../.github/workflows/platform-rehearsal.yml)). Reúne los servicios de «Local» y «BI», parte de cero con datos sintéticos y se destruye al terminar. Se lanza a mano y no es producción ni operación continua: ningún servicio queda expuesto y solo se publica, tras una aprobación, una página estática con medidas y capturas. Uso en [`07_runbook.md`](07_runbook.md) §2.2 y cifras en [`actions_rehearsal.md`](../benchmarks/results/actions_rehearsal.md).
+
 | Entorno | Uso | Servicios |
 |---|---|---|
 | Local | Desarrollo e iteración | Postgres, Mongo, Airflow |
