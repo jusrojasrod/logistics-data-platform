@@ -8,7 +8,8 @@ the 380 columns of ``core``/``marts`` plus the four PII columns of
 Sources, without invented values:
 
 * Tables and columns: ``information_schema`` (:func:`fetch_gold_tables`,
-  :func:`fetch_columns`).
+  :func:`fetch_columns`). ``marts.mart_governance`` is a view and counts as a
+  published table.
 * Descriptions: the dbt manifest (``schema.yml``). A table or column without a
   description keeps ``NULL`` and does not count as documented. The four PII
   columns of ``raw.contacts`` have no dbt source; their description is the
@@ -167,7 +168,7 @@ TABLE_DOMAINS: dict[tuple[str, str], str] = {
 
 GOLD_TABLES_QUERY: str = (
     "select table_schema, table_name from information_schema.tables "
-    "where table_schema in ('core', 'marts') and table_type = 'BASE TABLE' "
+    "where table_schema in ('core', 'marts') and table_type in ('BASE TABLE', 'VIEW') "
     "order by table_schema, table_name"
 )
 
@@ -352,7 +353,7 @@ def raw_pii_columns() -> list[str]:
 
 
 def fetch_gold_tables(conn: Any) -> list[tuple[str, str]]:
-    """Read the base tables of ``core`` and ``marts`` from ``information_schema``."""
+    """Read the tables and views of ``core`` and ``marts`` from ``information_schema``."""
     with conn.cursor() as cur:
         cur.execute(GOLD_TABLES_QUERY)
         return [(row[0], row[1]) for row in cur.fetchall()]
