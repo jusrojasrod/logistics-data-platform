@@ -9,6 +9,8 @@ import re
 import sys
 import threading
 from collections.abc import Iterator
+from contextlib import nullcontext
+from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -16,7 +18,7 @@ from typing import Any
 import pytest
 
 from scripts.rehearsal import capture
-from scripts.rehearsal.capture import CaptureError, SecretVisibleError
+from scripts.rehearsal.capture import CaptureError
 
 RUN = "rehearsal_7_1"
 BI_PASSWORD = "b" * 32
@@ -42,6 +44,7 @@ class FakeDriver:
 
     def __init__(self) -> None:
         self.orders: list[str] = []
+        self.attempts = 0
         self.open_sessions = 0
         self.closed_sessions = 0
         self.url = ""
@@ -51,11 +54,12 @@ class FakeDriver:
         self.shots: list[str] = []
         self.reads = 0
         # Lo que cambia cada prueba.
-        self.broken_page = ""
-        self.changes: dict[str, Any] = {}
+        self.broken: dict[str, dict[str, Any]] = {}
+        self.secret_pages: tuple[str, ...] = ()
         self.loading_reads = 0
-        self.text = "Página"
-        self.reject_login = False
+        self.rejected_users: tuple[str, ...] = ()
+        self.dies_on = ""
+        self.refused_sessions: tuple[int, ...] = ()
 
     def page(self) -> str:
         if self.url.endswith(RUN):
@@ -79,9 +83,7 @@ class FakeDriver:
         self.reads += 1
         if self.reads <= self.loading_reads:
             state["loading"] = 2
-        if target.file == self.broken_page:
-            state |= self.changes
-        return state
+        return state | self.broken.get(target.file, {})
 
     def script(self, script: str) -> Any:
         if script == capture.DASHBOARD_STATE:
@@ -95,7 +97,8 @@ class FakeDriver:
                 "alerts": [],
             }
         if script == capture.PAGE_CONTENT:
-            text = self.text if self.page() == self.broken_page else "Página"
+            # El estilo de la página puede mostrarla en mayúsculas.
+            text = ADMIN_PASSWORD.upper() if self.page() in self.secret_pages else "Página"
             return [self.url, "Título", "<html></html>", text, *self.fields.values()]
         if script == capture.PAGE_SIZE:
             return {"needed": 2100, "frame": 87}
@@ -106,11 +109,21 @@ class FakeDriver:
     def answer(self, method: str, path: str, body: dict[str, Any]) -> tuple[int, Any]:
         order = f"{method} {re.sub('^/session/s1/?', '', path)}"
         self.orders.append(order)
+        if (
+            self.dies_on
+            and self.page() == self.dies_on
+            and order not in ("DELETE ", "POST /session")
+        ):
+            return 404, {"error": "invalid session id", "message": "sesión perdida"}
         match order:
             case "GET /status":
                 return 200, {"ready": True}
             case "POST /session":
+                self.attempts += 1
+                if self.attempts in self.refused_sessions:
+                    return 500, {"error": "session not created", "message": "sin Chrome"}
                 self.open_sessions += 1
+                self.url = ""
                 return 200, {"sessionId": "s1", "capabilities": {"browserVersion": "146.0.1.2"}}
             case "DELETE ":
                 self.closed_sessions += 1
@@ -130,7 +143,7 @@ class FakeDriver:
             case "POST element/submit/click":
                 user, password = self.fields["username"], self.fields["password"]
                 expected = ADMIN_PASSWORD if user == "admin" else BI_PASSWORD
-                if password == expected and not self.reject_login:
+                if password == expected and user not in self.rejected_users:
                     self.users.append(user)
                     self.url, self.fields = "http://127.0.0.1/inicio/", {}
             case "GET screenshot":
@@ -234,20 +247,75 @@ def test_all_pages_are_captured_with_their_users(
     ],
     ids=["cargando", "error", "contenedores", "huecos", "vacio", "sin-dibujar"],
 )
-def test_unready_dashboard_fails_and_leaves_only_a_diagnostic(
+def test_unready_dashboard_fails_with_its_reason(
     driver: tuple[FakeDriver, str], tmp_path: Path, changes: dict[str, Any], message: str
 ) -> None:
     fake, url = driver
-    fake.broken_page, fake.changes = "commercial-profitability.png", changes
+    fake.broken = {"commercial-profitability.png": changes}
 
     with pytest.raises(CaptureError, match=message):
         _capture(url, tmp_path)
 
-    assert _files(tmp_path) == ["diagnostics/commercial-profitability.png"]
-    assert fake.open_sessions == fake.closed_sessions == 1
+    # La página que falla y todas las correctas, también la anterior; nada para publicar.
+    assert _files(tmp_path) == _diagnostics(
+        "failed-commercial-profitability.png",
+        *(name for name in FILES if name != "commercial-profitability.png"),
+    )
+    assert fake.open_sessions == fake.closed_sessions == 3
 
 
-@pytest.mark.parametrize("page", ["data-quality.png", "airflow-build-marts.png"])
+def _diagnostics(*names: str) -> list[str]:
+    return sorted(f"diagnostics/{name}" for name in names)
+
+
+def test_all_failures_are_reported_at_once(
+    driver: tuple[FakeDriver, str], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake, url = driver
+    fake.broken = {
+        "commercial-profitability.png": {"alerts": ["Duplicate column"]},
+        "my-operations.png": {"alerts": ["Sin permiso"]},
+    }
+
+    with pytest.raises(CaptureError) as error:
+        _capture(url, tmp_path)
+
+    assert str(error.value).splitlines() == [
+        "fallos: 2",
+        "commercial-profitability: la página muestra un error: Duplicate column",
+        "my-operations: la página muestra un error: Sin permiso",
+    ]
+    assert "Duplicate column" in capsys.readouterr().err
+    assert _files(tmp_path) == _diagnostics(
+        "operations-overview.png",
+        "failed-commercial-profitability.png",
+        "data-quality.png",
+        "failed-my-operations.png",
+        "airflow-build-marts.png",
+    )
+
+
+def test_diagnostics_are_saved_as_soon_as_something_fails(
+    driver: tuple[FakeDriver, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake, url = driver
+    fake.broken = {"commercial-profitability.png": {"alerts": ["Error"]}}
+    seen: list[list[str]] = []
+    original = capture.login
+
+    def login(*args: Any, **wait: float) -> None:
+        seen.append(_files(tmp_path))
+        original(*args, **wait)
+
+    monkeypatch.setattr(capture, "login", login)
+    with pytest.raises(CaptureError):
+        _capture(url, tmp_path)
+
+    first = ["operations-overview.png", "failed-commercial-profitability.png", "data-quality.png"]
+    assert seen == [[], _diagnostics(*first), _diagnostics(*first, "my-operations.png")]
+
+
+@pytest.mark.parametrize("page", FILES)
 def test_visible_password_is_never_captured(
     driver: tuple[FakeDriver, str],
     tmp_path: Path,
@@ -255,44 +323,112 @@ def test_visible_password_is_never_captured(
     page: str,
 ) -> None:
     fake, url = driver
-    # El estilo de la página puede mostrarla en mayúsculas.
-    fake.broken_page, fake.text = page, f"usuario {ADMIN_PASSWORD.upper()}"
+    fake.secret_pages = (page,)
 
-    with pytest.raises(SecretVisibleError, match="AIRFLOW_ADMIN_PASSWORD") as error:
+    with pytest.raises(CaptureError, match="AIRFLOW_ADMIN_PASSWORD") as error:
         _capture(url, tmp_path)
 
-    assert page not in fake.shots
-    assert _files(tmp_path) == []
-    assert ADMIN_PASSWORD not in str(error.value) + "".join(capsys.readouterr())
-    assert fake.open_sessions == fake.closed_sessions
+    # Esa página no deja imagen y se sigue con las demás.
+    others = [name for name in FILES if name != page]
+    assert fake.shots == others
+    assert _files(tmp_path) == _diagnostics(*others)
+    assert ADMIN_PASSWORD not in (str(error.value) + "".join(capsys.readouterr())).lower()
+    assert fake.open_sessions == fake.closed_sessions == 3
 
 
-def test_failed_login_does_not_capture_the_typed_password(
+def test_password_in_an_error_message_is_hidden(
     driver: tuple[FakeDriver, str], tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     fake, url = driver
-    fake.reject_login = True
+    fake.broken = {FILES[0]: {"alerts": [f"clave {BI_PASSWORD}"]}}
+
+    with pytest.raises(CaptureError, match=r"clave \*\*\*") as error:
+        _capture(url, tmp_path)
+
+    assert BI_PASSWORD not in str(error.value) + "".join(capsys.readouterr())
+
+
+def test_failed_login_only_skips_the_pages_of_that_user(
+    driver: tuple[FakeDriver, str], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake, url = driver
+    fake.rejected_users = ("bi_governance",)
 
     with pytest.raises(CaptureError, match="acceso de bi_governance") as error:
         _capture(url, tmp_path)
 
-    assert fake.shots == []
-    assert _files(tmp_path) == []
+    skipped = "sin probar: operations-overview, commercial-profitability, data-quality"
+    assert skipped in str(error.value)
+    # El formulario aún tiene la contraseña escrita: ese fallo no deja imagen.
+    assert fake.shots == FILES[3:]
+    assert _files(tmp_path) == _diagnostics(*FILES[3:])
     assert BI_PASSWORD not in str(error.value) + "".join(capsys.readouterr())
-    assert fake.open_sessions == fake.closed_sessions == 1
+    assert fake.open_sessions == fake.closed_sessions == 3
 
 
-def test_a_failure_removes_the_previous_record(
+def test_lost_session_skips_the_rest_of_that_user(
+    driver: tuple[FakeDriver, str], tmp_path: Path
+) -> None:
+    fake, url = driver
+    fake.dies_on = "commercial-profitability.png"
+
+    with pytest.raises(CaptureError, match="sesión perdida; sin probar: data-quality"):
+        _capture(url, tmp_path)
+
+    assert _files(tmp_path) == _diagnostics(FILES[0], *FILES[3:])
+    assert fake.open_sessions == fake.closed_sessions == 3
+
+
+def test_browser_that_does_not_open_only_skips_that_user(
+    driver: tuple[FakeDriver, str], tmp_path: Path
+) -> None:
+    fake, url = driver
+    fake.refused_sessions = (2,)
+
+    with pytest.raises(CaptureError) as error:
+        _capture(url, tmp_path)
+
+    assert "acceso-bi_carrier_alpha: no abre el navegador" in str(error.value)
+    assert str(error.value).endswith("sin probar: my-operations")
+    assert _files(tmp_path) == _diagnostics(*FILES[:3], FILES[4])
+
+
+def test_a_new_attempt_starts_without_leftovers(
     driver: tuple[FakeDriver, str], tmp_path: Path
 ) -> None:
     fake, url = driver
     _capture(url, tmp_path)
-    fake.reject_login = True
-
+    fake.broken = {FILES[0]: {"alerts": ["Error"]}}
     with pytest.raises(CaptureError):
         _capture(url, tmp_path)
-
     assert not (tmp_path / "captures.json").exists()
+    assert not (tmp_path / "site").exists()
+
+    fake.broken = {}
+    _capture(url, tmp_path)
+    assert not (tmp_path / "diagnostics").exists()
+
+
+def test_failures_end_with_an_error_code(
+    driver: tuple[FakeDriver, str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    fake, url = driver
+    fake.broken = {FILES[0]: {"alerts": ["Error"]}}
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("GITHUB_RUN_ID", "7")
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "1")
+    monkeypatch.setattr(capture, "chromedriver", lambda: nullcontext(url))
+    monkeypatch.setattr(capture, "WORK_DIR", tmp_path)
+    monkeypatch.setattr(capture, "capture_all", partial(capture.capture_all, seconds=0.2, poll=0))
+    env_file = tmp_path / "env"
+    env_file.write_text("".join(f"{k}={v}\n" for k, v in ENV.items()), encoding="utf-8")
+
+    assert capture.main([], env_file=env_file) == 1
+    assert "fallos: 1\noperations-overview: " in capsys.readouterr().err
+    assert (tmp_path / "diagnostics" / f"failed-{FILES[0]}").is_file()
 
 
 def test_session_closes_after_an_unexpected_error(driver: tuple[FakeDriver, str]) -> None:

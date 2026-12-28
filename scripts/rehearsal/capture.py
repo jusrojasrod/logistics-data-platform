@@ -11,8 +11,9 @@ detecta desde fuera, así que las imágenes las revisa una persona.
 Antes de cada captura se buscan los secretos del ``.env`` en la página y en sus campos: el
 texto de una imagen no se puede buscar después. Si aparece alguno, no se captura.
 
-Las imágenes y ``captures.json`` se escriben solo si están todas. Si algo falla, queda una
-imagen del fallo en ``diagnostics/``, tras la misma búsqueda.
+Las imágenes y ``captures.json`` se escriben solo si están todas. Si falla una página, se
+prueban también las demás: en ``diagnostics/`` quedan ``failed-<página>.png``, tras la
+misma búsqueda, y las capturas correctas. Al final sale con 1 y lista todos los fallos.
 """
 
 from __future__ import annotations
@@ -26,8 +27,8 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from contextlib import contextmanager
-from dataclasses import dataclass
+from contextlib import contextmanager, suppress
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -131,6 +132,21 @@ class Target:
     run_id: str = ""
 
 
+@dataclass(frozen=True)
+class Access:
+    """Un usuario y las páginas que abre en su propia sesión del navegador."""
+
+    step: str
+    login_url: str
+    user: str
+    password: str = field(repr=False)
+    targets: tuple[Target, ...]
+
+    @staticmethod
+    def pages(targets: Sequence[Target]) -> str:
+        return ", ".join(Path(target.file).stem for target in targets)
+
+
 def read_dashboard(name: str) -> Target:
     """Dirección, título y número de gráficos, leídos del YAML del dashboard."""
     text = (DASHBOARDS / f"{name}.yaml").read_text(encoding="utf-8")
@@ -225,6 +241,13 @@ class Browser:
 
     def resize(self, height: int) -> None:
         self._post("window/rect", width=WINDOW[0], height=height)
+
+    def alive(self) -> bool:
+        """Si la sesión sigue respondiendo."""
+        try:
+            return self.run("return true;") is True
+        except DriverError:
+            return False
 
     def screenshot(self) -> bytes:
         return base64.b64decode(self._request("GET", f"{self._session}/screenshot"))
@@ -384,6 +407,74 @@ def capture_target(
     return safe_screenshot(browser, secrets), empty_charts(state)
 
 
+class Progress:
+    """Capturas y fallos hasta el momento.
+
+    Lo que sirve para diagnosticar se guarda al instante: la fase puede agotar su tiempo.
+    """
+
+    def __init__(self, folder: Path, secrets: Mapping[str, str]) -> None:
+        self.taken: list[tuple[Target, bytes, list[str]]] = []
+        self.failures: list[str] = []
+        self._folder = folder
+        self._secrets = secrets
+
+    def add(self, target: Target, image: bytes, empty: list[str]) -> None:
+        self.taken.append((target, image, empty))
+        print(f"capture: {target.file}", flush=True)
+        if self.failures:
+            self._save(target.file, image)
+
+    def fail(self, step: str, error: CaptureError, browser: Browser | None = None) -> None:
+        """Anota el fallo y guarda su imagen, si la página no contiene ningún secreto."""
+        message = redact(f"{step}: {error}", self._secrets.values())
+        print(f"capture: {message}", file=sys.stderr, flush=True)
+        if not self.failures:
+            for target, image, _ in self.taken:
+                self._save(target.file, image)
+        self.failures.append(message)
+        if browser is None:
+            return
+        try:
+            self._save(f"failed-{step}.png", safe_screenshot(browser, self._secrets))
+        except CaptureError as reason:
+            print(f"capture: {step} queda sin imagen: {reason}", file=sys.stderr, flush=True)
+
+    def _save(self, name: str, image: bytes) -> None:
+        self._folder.mkdir(parents=True, exist_ok=True)
+        (self._folder / name).write_bytes(image)
+
+
+def capture_session(
+    browser: Browser, access: Access, progress: Progress, secrets: Mapping[str, str], **wait: float
+) -> None:
+    """Páginas de un usuario. Un fallo en una no impide probar las siguientes."""
+    try:
+        login(browser, access.login_url, access.user, access.password, **wait)
+    except CaptureError as error:
+        skipped = CaptureError(f"{error}; sin probar: {access.pages(access.targets)}")
+        progress.fail(access.step, skipped, browser)
+        return
+    for position, target in enumerate(access.targets, start=1):
+        try:
+            progress.add(target, *capture_target(browser, target, secrets, **wait))
+        except CaptureError as error:
+            progress.fail(Path(target.file).stem, error, browser)
+            pending = access.targets[position:]
+            if pending and not browser.alive():
+                lost = CaptureError(f"sesión perdida; sin probar: {access.pages(pending)}")
+                progress.fail(access.step, lost)
+                return
+
+
+def clear_images(folder: Path) -> None:
+    """Quita las imágenes de un intento anterior y la carpeta, si queda vacía."""
+    for path in folder.glob("*.png"):
+        path.unlink()
+    with suppress(OSError):
+        folder.rmdir()
+
+
 def capture_all(
     driver_url: str,
     env: Mapping[str, str],
@@ -394,66 +485,61 @@ def capture_all(
     seconds: float = READY_SECONDS,
     poll: float = POLL_SECONDS,
 ) -> dict[str, Any]:
-    """Toma las cinco capturas y las escribe juntas, con ``captures.json``."""
+    """Toma las cinco capturas y las escribe juntas, con ``captures.json``.
+
+    Si falla alguna, prueba también las demás y termina con un error que las lista todas.
+    """
     site, record = work_dir / "site", work_dir / "captures.json"
     record.unlink(missing_ok=True)
-    superset = (f"{SUPERSET_URL}/login/", env["SUPERSET_BI_TEST_PASSWORD"])
-    sessions = [
-        (*superset, user, [read_dashboard(name) for name in names])
+    clear_images(site)
+    clear_images(work_dir / "diagnostics")
+    accesses = [
+        Access(
+            step=f"acceso-{user}",
+            login_url=f"{SUPERSET_URL}/login/",
+            user=user,
+            password=env["SUPERSET_BI_TEST_PASSWORD"],
+            targets=tuple(read_dashboard(name) for name in names),
+        )
         for user, names in SUPERSET_USERS.items()
     ]
-    sessions.append(
-        (
-            f"{AIRFLOW_URL}/auth/login",
-            env["AIRFLOW_ADMIN_PASSWORD"],
-            env["AIRFLOW_ADMIN_USER"],
-            [airflow_target(run_id)],
+    accesses.append(
+        Access(
+            step="acceso-airflow",
+            login_url=f"{AIRFLOW_URL}/auth/login",
+            user=env["AIRFLOW_ADMIN_USER"],
+            password=env["AIRFLOW_ADMIN_PASSWORD"],
+            targets=(airflow_target(run_id),),
         )
     )
-    taken: list[tuple[Target, bytes, list[str]]] = []
+    progress = Progress(work_dir / "diagnostics", secrets)
     version = ""
-    for login_url, password, user, targets in sessions:
-        with Browser(driver_url) as browser:
-            version = browser.version
-            step = f"acceso-{'airflow' if targets[0].run_id else user}"
-            try:
-                login(browser, login_url, user, password, seconds=seconds, poll=poll)
-                for target in targets:
-                    step = Path(target.file).stem
-                    image, empty = capture_target(
-                        browser, target, secrets, seconds=seconds, poll=poll
-                    )
-                    taken.append((target, image, empty))
-                    print(f"capture: {target.file}", flush=True)
-            except CaptureError as error:
-                save_diagnostic(browser, secrets, work_dir / "diagnostics" / f"{step}.png")
-                raise type(error)(f"{step}: {error}") from None
+    for access in accesses:
+        try:
+            with Browser(driver_url) as browser:
+                version = browser.version
+                capture_session(browser, access, progress, secrets, seconds=seconds, poll=poll)
+        except CaptureError as error:
+            pages = access.pages(access.targets)
+            progress.fail(
+                access.step, CaptureError(f"no abre el navegador: {error}; sin probar: {pages}")
+            )
+    if progress.failures:
+        raise CaptureError(f"fallos: {len(progress.failures)}\n" + "\n".join(progress.failures))
 
     site.mkdir(parents=True, exist_ok=True)
-    for target, image, _ in taken:
+    for target, image, _ in progress.taken:
         (site / target.file).write_bytes(image)
     result = {
         "run_id": run_id,
         "chrome": version,
         "images": [
             {"file": target.file, "title": target.title, "empty_charts": empty}
-            for target, _, empty in taken
+            for target, _, empty in progress.taken
         ],
     }
     record.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return result
-
-
-def save_diagnostic(browser: Browser, secrets: Mapping[str, str], path: Path) -> None:
-    """Imagen del fallo, solo si la página no contiene ningún secreto."""
-    try:
-        image = safe_screenshot(browser, secrets)
-    except CaptureError as error:
-        print(f"capture: sin imagen del fallo: {error}", file=sys.stderr)
-        return
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(image)
-    print(f"capture: imagen del fallo en diagnostics/{path.name}", file=sys.stderr)
 
 
 # --- ChromeDriver ---------------------------------------------------------------------
@@ -515,7 +601,7 @@ def main(argv: Sequence[str] | None = None, *, env_file: Path = DEFAULT_ENV) -> 
         secrets = secret_values(env_file)
         run_id = rehearsal_run_id()
         with chromedriver() as driver_url:
-            result = capture_all(driver_url, env, secrets, run_id)
+            result = capture_all(driver_url, env, secrets, run_id, work_dir=WORK_DIR)
     except (CaptureError, CheckError, OSError, KeyError) as error:
         print(f"capture: {redact(str(error), secrets.values())}", file=sys.stderr)
         return 1
