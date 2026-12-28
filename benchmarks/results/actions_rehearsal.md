@@ -32,6 +32,8 @@ Los datos sintéticos traen defectos a propósito, para probar estas comprobacio
 
 Los porcentajes están truncados a dos decimales. Las otras 12 reglas cumplen. **DQ Score: 80**, en una escala de 0 a 100, medido el 2026-12-28 sobre 815 916 filas.
 
+**Tasa de rechazo: por medir.** Es la parte de las filas ingeridas que acaba en cuarentena. Mide la ingesta, no lo publicado, y no forma parte del DQ Score ([`06_quality_rules.md`](../../docs/06_quality_rules.md) §5.3).
+
 | Aviso de dbt | Casos |
 |---|---|
 | `assert_carrier_performance_tender_response` | 1 484 |

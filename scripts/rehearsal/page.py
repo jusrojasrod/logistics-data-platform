@@ -390,6 +390,8 @@ def _quality(results: Mapping[str, Any]) -> str:
 <h2>Calidad de los datos</h2>
 <p>DQ Score: <strong>{text(decimal(score["value"]))}</strong>, en una escala de 0 a 100. Medido el
 {text(score["measured_on"])} sobre {number(score["rows_evaluated"])} filas.</p>
+<p>Tasa de rechazo: <strong>por medir</strong>. Es la parte de las filas ingeridas que acaba en
+cuarentena. Mide la ingesta, no lo publicado, y no forma parte del DQ Score.</p>
 <p class="muted">Los datos sintéticos traen errores a propósito, para probar estas reglas. En las
 de frescura se cuentan tablas o fuentes en lugar de filas. Los valores se muestran con dos
 decimales como máximo, redondeados hacia el lado desfavorable; el resultado sale del valor exacto.</p>

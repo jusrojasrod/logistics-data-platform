@@ -180,6 +180,16 @@ def test_score_has_its_date_and_rows_and_the_empty_chart_is_explained(html: str)
     assert html.count("«DQ Score (sin datos)» sale vacío a propósito") == 1
 
 
+def test_rejection_rate_is_next_to_the_score_and_has_no_value(html: str) -> None:
+    section = html.split('<section id="calidad">')[1].split("</section>")[0]
+    paragraphs = [part.split("</p>")[0] for part in section.split("<p>")[1:]]
+    assert paragraphs[0].startswith("DQ Score: ")
+    assert "rechazo" not in paragraphs[0]
+    assert paragraphs[1].startswith("Tasa de rechazo: <strong>por medir</strong>.")
+    assert "no forma parte del DQ Score" in paragraphs[1]
+    assert not any(character.isdigit() for character in paragraphs[1])
+
+
 def test_measures_are_not_a_promise(html: str) -> None:
     assert "No son un límite ni una garantía" in html
     assert "10.00\u00a0GB" in html
