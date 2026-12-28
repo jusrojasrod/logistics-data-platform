@@ -1,0 +1,8 @@
+# Ensayo en una máquina temporal. Se combina con docker-compose.yml y docker-compose.bi.yml.
+# El scheduler ejecuta lo que se lanza a mano y no crea ejecuciones por horario.
+name: nexora
+
+services:
+  airflow-scheduler:
+    environment:
+      AIRFLOW__SCHEDULER__USE_JOB_SCHEDULE: "false"
