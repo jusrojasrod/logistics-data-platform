@@ -22,7 +22,7 @@ Cada dataset lee una sola tabla ya publicada; ninguno lee `raw`, `stg` ni `quara
 | `mart_operations` | `marts.mart_operations` | OTD, In Full y OTIF del dashboard «Operación» |
 | `mart_commercial` | `marts.mart_commercial` | Ingreso facturado, costos, margen y precisión de factura de «Comercial y rentabilidad», con serie por `currency_code` en las métricas monetarias |
 | `mart_governance` | `marts.mart_governance` | Frescura y cobertura del catálogo, SLO, ejecuciones y drift de «Calidad y gobierno»; el DQ Score se muestra como pendiente, sin datos |
-| `fact_shipments` | `core.fact_shipments` | Detalle por envío de «Mi operación»: claves, fechas y banderas, sin datos personales |
+| `fact_shipments` | `core.fact_shipments` | Detalle por envío de «Mi operación»: códigos, claves, fechas y banderas, sin datos personales |
 
 Dentro de `core`, `bi_reader` solo tiene `SELECT` sobre `core.fact_shipments`, sin escritura; dbt concede ese permiso al construir el modelo.
 

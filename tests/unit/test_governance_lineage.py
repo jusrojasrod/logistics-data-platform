@@ -36,7 +36,7 @@ SEEDS = ("dq_rules", "access_matrix", "kpi_targets")
 
 # Padres publicados de algunos modelos, como en el manifiesto real.
 GOLD_PARENTS: dict[str, tuple[str, ...]] = {
-    "mart_operations": ("fact_shipments",),
+    "mart_operations": ("dim_customer", "dim_route", "fact_shipments"),
     "mart_commercial": (
         "fact_carrier_settlements",
         "fact_invoices",

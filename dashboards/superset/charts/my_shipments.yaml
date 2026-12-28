@@ -2,7 +2,8 @@ slice_name: Mis envíos
 description: >-
   Detalle de envíos del carrier externo: identificador, fecha de recogida,
   entrega prometida y real, banderas de cierre, puntualidad, completitud y
-  OTIF, y claves de carrier y ruta. Vista acotada de solo lectura.
+  OTIF, y códigos de carrier y ruta. Muestra los 5000 envíos más recientes.
+  Vista acotada de solo lectura.
 certified_by: null
 certification_details: null
 viz_type: table
@@ -17,10 +18,11 @@ params:
   - on_time_flag
   - in_full_flag
   - otif_flag
-  - carrier_key
-  - route_key
-  order_by_cols: []
-  row_limit: 1000
+  - carrier_id
+  - route_id
+  order_by_cols:
+  - '["pickup_date", false]'
+  row_limit: 5000
   server_page_length: 10
   show_cell_bars: false
   include_search: true

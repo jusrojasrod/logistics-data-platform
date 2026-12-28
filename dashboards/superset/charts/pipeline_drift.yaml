@@ -1,47 +1,29 @@
 slice_name: Drift observado
 description: >-
   Drift observado por día y dataset: cantidad de columnas con cambio detectado
-  en el mart de gobierno.
+  en el mart de gobierno. Una fila por dataset y día, lo más reciente primero.
 certified_by: null
 certification_details: null
-viz_type: echarts_timeseries_line
+viz_type: table
 params:
-  viz_type: echarts_timeseries_line
-  x_axis: day
-  time_grain_sqla: P1D
-  x_axis_sort_asc: true
-  metrics:
-  - drift_count
-  groupby: [dataset_name]
+  query_mode: raw
+  all_columns:
+  - day
+  - dataset_name
+  - drift_count_total
+  order_by_cols:
+  - '["day", false]'
+  - '["dataset_name", true]'
+  row_limit: 10000
+  show_cell_bars: false
+  include_search: true
+  table_timestamp_format: '%Y-%m-%d'
   adhoc_filters:
   - clause: WHERE
     subject: day
     operator: TEMPORAL_RANGE
     comparator: No filter
     expressionType: SIMPLE
-  order_desc: false
-  row_limit: 10000
-  truncate_metric: true
-  show_empty_columns: true
-  comparison_type: values
-  annotation_layers: []
-  x_axis_title: Día
-  x_axis_title_margin: 15
-  y_axis_title: Columnas con drift
-  y_axis_title_margin: 50
-  y_axis_title_position: Left
-  seriesType: line
-  markerEnabled: true
-  markerSize: 6
-  show_legend: true
-  x_axis_time_format: '%Y-%m-%d'
-  rich_tooltip: true
-  tooltipTimeFormat: '%Y-%m-%d'
-  y_axis_format: ",.0f"
-  truncateXAxis: true
-  y_axis_bounds:
-  - null
-  - null
   extra_form_data: {}
 query_context: null
 cache_timeout: null

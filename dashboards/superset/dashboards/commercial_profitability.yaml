@@ -125,6 +125,7 @@ position:
   DASHBOARD_VERSION_KEY: v2
   GRID_ID:
     children:
+    - ROW-notes
     - ROW-revenue-cost
     - ROW-cost-margin
     - ROW-margin
@@ -138,6 +139,23 @@ position:
     meta:
       text: Comercial y rentabilidad
     type: HEADER
+  MARKDOWN-notes:
+    children: []
+    id: MARKDOWN-notes
+    meta:
+      code: >-
+        **Cómo leer los importes.** Cada línea es una moneda, sin convertir. En
+        el eje, k = miles, M = millones y B = miles de millones. Los envíos sin
+        ningún hecho financiero, o con más de una moneda, se agrupan como
+        «UNKNOWN». No se dibujan mientras no tengan líneas financieras y no
+        entran en el costo por envío de COP.
+      height: 20
+      width: 12
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-notes
+    type: MARKDOWN
   ROOT_ID:
     children:
     - GRID_ID
@@ -159,6 +177,16 @@ position:
     - CHART-gross-margin
     - CHART-gross-margin-pct
     id: ROW-margin
+    meta:
+      background: BACKGROUND_TRANSPARENT
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    type: ROW
+  ROW-notes:
+    children:
+    - MARKDOWN-notes
+    id: ROW-notes
     meta:
       background: BACKGROUND_TRANSPARENT
     parents:

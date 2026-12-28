@@ -43,8 +43,8 @@ position:
     id: CHART-otif-customer
     meta:
       chartId: 4
-      height: 50
-      sliceName: OTIF por cliente
+      height: 80
+      sliceName: OTIF por cliente (20 más altos)
       uuid: 1277e8c1-daa9-4af7-a5a0-ec6b74313e4d
       width: 6
     parents:
@@ -71,8 +71,8 @@ position:
     id: CHART-otif-route
     meta:
       chartId: 5
-      height: 50
-      sliceName: OTIF por ruta
+      height: 80
+      sliceName: OTIF por ruta (20 más altos)
       uuid: c1eba1b1-970b-4105-9ade-d912df043069
       width: 6
     parents:

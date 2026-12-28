@@ -11,9 +11,10 @@ models:
     description: >
       Grano: una fila por combinación observada de pickup_date × customer_key ×
       route_key en fact_shipments, con al menos un envío, tenga o no envíos
-      cerrados; no se genera rejilla completa. Solo guarda conteos aditivos.
-      El porcentaje de OTIF no se almacena: se calcula al consultar como
-      Σ(otif_shipments) / Σ(closed_shipments), con NULL si el denominador es 0.
+      cerrados; no se genera rejilla completa. Sus medidas son conteos
+      aditivos; los códigos describen las claves. El porcentaje de OTIF no se
+      almacena: se calcula al consultar como Σ(otif_shipments) /
+      Σ(closed_shipments), con NULL si el denominador es 0.
     data_tests:
       - dbt_utils.unique_combination_of_columns:
           arguments:
@@ -34,6 +35,14 @@ models:
         description: >
           Clave sustituta de la ruta; parte del grano. Nula si el envío llega
           sin ruta; esos envíos forman su propio grupo.
+      - name: customer_id
+        description: >
+          Código del cliente, tomado de dim_customer por customer_key. Nulo si
+          la clave es nula.
+      - name: route_id
+        description: >
+          Código de la ruta, tomado de dim_route por route_key. Nulo si la
+          clave es nula.
       - name: closed_shipments
         description: >
           Envíos cerrados (entregados o con fallo definitivo) del grupo:
@@ -46,3 +55,7 @@ models:
         description: "Envíos entregados a tiempo del grupo: Σ(on_time_flag)."
       - name: in_full_shipments
         description: "Envíos entregados completos del grupo: Σ(in_full_flag)."
+      - name: route_label
+        description: >
+          Ciudades de origen y destino de la ruta, tomadas de dim_route, con el
+          formato «origen – destino». Nula si la clave de ruta es nula.

@@ -986,17 +986,22 @@ dbt construye como `etl_writer`, que es el dueño de las tablas y vistas de `stg
 
 Grano: una fila por combinación **observada** de `pickup_date` × `customer_key` × `route_key` en `core.fact_shipments`, es decir, con al menos un envío, tenga o no envíos cerrados. No se genera rejilla completa: una combinación sin envíos no tiene fila. Las claves nulas que llegan del hecho (§8) se conservan como su propio grupo, para que las sumas del mart cuadren con el hecho.
 
-Solo guarda conteos aditivos, que se pueden sumar por cualquier subconjunto de días, clientes o rutas.
+Sus medidas son conteos aditivos, que se pueden sumar por cualquier subconjunto de días, clientes o rutas; los códigos describen las claves.
+
+Los códigos se añaden después de agregar, con un `left join` a `core.dim_customer` y `core.dim_route` por su clave, que es única en cada dimensión. Por eso no cambian el grano ni el número de filas.
 
 | Columna | Tipo | Garantía | Descripción |
 |---|---|---|---|
 | `pickup_date` | `date` | `not_null`; parte del grano | Fecha de negocio: fecha de la recogida planificada del envío |
 | `customer_key` | `text` | parte del grano | Clave sustituta del cliente; nula si el envío llega sin cliente (DQ-005) |
 | `route_key` | `text` | parte del grano | Clave sustituta de la ruta; nula si el envío llega sin ruta |
+| `customer_id` | `text` | nula solo si lo es `customer_key` | Código del cliente (`CUS-0001`), tomado de `core.dim_customer` |
+| `route_id` | `text` | nula solo si lo es `route_key` | Código de la ruta (`RTE-0001`), tomado de `core.dim_route` |
 | `closed_shipments` | `bigint` | — | Envíos cerrados del grupo: conteo de `closed_flag` verdadero. Denominador del OTIF |
 | `otif_shipments` | `bigint` | — | Envíos a tiempo y completos del grupo: conteo de `otif_flag` verdadero. Numerador del OTIF |
 | `on_time_shipments` | `bigint` | — | Envíos entregados a tiempo del grupo: conteo de `on_time_flag` verdadero |
 | `in_full_shipments` | `bigint` | — | Envíos entregados completos del grupo: conteo de `in_full_flag` verdadero |
+| `route_label` | `text` | nula solo si lo es `route_key` | Ciudades de origen y destino de la ruta («Bogotá – Medellín»), tomadas de `core.dim_route` |
 
 Las banderas nulas de los envíos abiertos no suman en ningún conteo. Como en `core`, `information_schema` muestra todas las columnas como nulables; las garantías salen del modelo y de los tests.
 
@@ -1007,6 +1012,7 @@ Tests del mart:
 | `dbt_utils.unique_combination_of_columns` | Una sola fila por `pickup_date`, `customer_key` y `route_key`; agrupa los nulos como iguales, así que también cubre los grupos con clave nula |
 | `not_null` de `pickup_date` | Toda fila tiene fecha de negocio |
 | `dbt/tests/assert_mart_reconciles_fact_shipments.sql` | Las sumas de `closed_shipments`, `otif_shipments`, `on_time_shipments` e `in_full_shipments` coinciden con los conteos de `closed_flag`, `otif_flag`, `on_time_flag` e `in_full_flag` verdaderos en `core.fact_shipments` |
+| `dbt/tests/assert_mart_operations_codes.sql` | Cada código corresponde a su clave y es nulo solo cuando lo es ella; `route_label` existe solo si hay ruta y no se repite entre rutas distintas |
 
 ### 10.2 OTIF: un porcentaje que no se almacena
 
@@ -1053,7 +1059,7 @@ tms.shipments ─► raw.shipments ─► stg.stg_tms__shipments ─► stg.stg_
 
 | Objeto | Capa | Definición versionada | Origen |
 |---|---|---|---|
-| `marts.mart_operations` | `marts` | `dbt/models/marts/operations/mart_operations.sql` | `core.fact_shipments` |
+| `marts.mart_operations` | `marts` | `dbt/models/marts/operations/mart_operations.sql` | `core.fact_shipments`, `core.dim_customer` y `core.dim_route` |
 | Consulta de referencia | — | `benchmarks/queries/otif_monthly.sql` | `marts.mart_operations` |
 | Conexión `nexora` | Superset | `dashboards/superset/databases/nexora_postgres.yaml` | Base `nexora` con el rol `bi_reader`; la contraseña se fija al importar |
 | Dataset `mart_operations` | Superset | `dashboards/superset/datasets/mart_operations.yaml` | Solo `marts.mart_operations`; no lee `raw` ni `stg` |
