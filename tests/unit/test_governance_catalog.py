@@ -305,7 +305,6 @@ def test_unknown_or_missing_gold_table_raises() -> None:
         catalog.build_catalog(list(GOLD_COLUMNS)[1:], columns, documented())
 
 
-@pytest.mark.skipif(not MANIFEST.exists(), reason="sin dbt/target/manifest.json (make dbt-parse)")
 class SqliteConnection:
     """Ejecuta de verdad la consulta sobre un ``information_schema`` en memoria."""
 
@@ -340,6 +339,7 @@ def test_published_views_are_cataloged_and_other_relations_are_not() -> None:
     assert len(found) == 24
 
 
+@pytest.mark.skipif(not MANIFEST.exists(), reason="sin dbt/target/manifest.json (make dbt-parse)")
 def test_real_manifest_models_match_grain_map() -> None:
     docs = catalog.manifest_docs(catalog.load_manifest(MANIFEST))
     assert set(docs) == set(catalog.GRAINS)
