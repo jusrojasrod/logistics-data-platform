@@ -231,9 +231,9 @@ docker exec nexora-airflow-scheduler airflow dags test dag_governance_quality "$
 make import-superset        # imports the four dashboards
 ```
 
-- **Secrets.** `AIRFLOW_FERNET_KEY` and `SUPERSET_SECRET_KEY` are empty: `.env.example` has the command that generates each one. The password inside `NEXORA_MONGO_APP_DSN` must be the one in `MONGO_APP_PASSWORD`.
+- **Secrets.** `AIRFLOW_FERNET_KEY` and `SUPERSET_SECRET_KEY` are empty. Generate the first with `openssl rand -base64 32 | tr '+/' '-_'` and the second with `openssl rand -base64 42`. The password inside `NEXORA_MONGO_APP_DSN` must be the one in `MONGO_APP_PASSWORD`.
 - **Data.** `scripts/seed_db.sh demo` generates the synthetic data, publishes it to `tms` and loads the ERP and CRM files into `raw`. The DAGs load the rest and build the marts; without them, the dashboards are empty. `make data SCALE=local` only generates files.
-- **DAGs.** They are paused on creation; `dags test` runs them once without activating them. The [rehearsal on GitHub Actions](07_runbook.md#22-ensayo-en-github-actions) follows this same order, but activates them and starts them with `trigger`.
+- **DAGs.** They are paused on creation; `dags test` runs them once without activating them. The [rehearsal on GitHub Actions](07_runbook.md#22-ensayo-en-github-actions) follows this same order, but activates them and starts them with `trigger`. This exact sequence has not been tested end to end on a clean installation.
 - **Access.** Airflow runs at `http://localhost:8080` and Superset at `http://localhost:8088`. No service is exposed outside the local machine.
 
 Daily operation, reprocessing and backups are in the [runbook](07_runbook.md), in Spanish.
