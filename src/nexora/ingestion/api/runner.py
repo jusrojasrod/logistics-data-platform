@@ -4,7 +4,9 @@ Un dataset de TMS se recorre con el cliente HTTP y se valida contra su contrato;
 los datasets externos se producen con el simulador determinista y se aterrizan con
 el mismo contrato de metadatos. En ambos casos el orden es el de la regla DQ-008:
 primero el payload crudo, después las filas de drift, luego el estado ``blocked``
-y solo al final se propaga el error. El módulo también reúne las dos consultas de
+y solo al final se propaga el error. Las páginas de TMS se aterrizan según llegan,
+sin acumularlas: si la extracción falla a mitad, las recibidas quedan guardadas y
+la ejecución, en ``failed``. El módulo también reúne las dos consultas de
 apoyo de la CLI: la comparación de claves contra ``tms`` y la frescura de cada
 dataset.
 """
@@ -12,7 +14,7 @@ dataset.
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -33,7 +35,8 @@ from nexora.ingestion.api.landing import (
     PAYLOADS_COLLECTION,
     PAYLOADS_DATABASE,
     AppendOnlyCollection,
-    land_pages,
+    DriftEntry,
+    land_page,
     record_drift,
 )
 from nexora.ingestion.api.registry import (
@@ -140,6 +143,9 @@ class FreshnessRow:
 class RunRecorder(RunStatusWriter, Protocol):
     """Registro de ejecuciones: prepara las tablas, siembra y escribe el estado."""
 
+    pages: int
+    documents: int
+
     def ensure_tables(self) -> None: ...
 
     def upsert_datasets(self, *, updated_at: datetime | None = None) -> int: ...
@@ -181,13 +187,16 @@ def collect_pages(
     config: Settings | None = None,
     clock: Callable[[], datetime] | None = None,
     on_date: str | None = None,
-) -> tuple[ApiPage, ...]:
-    """Recorre el recurso de TMS o produce los payloads simulados de una fuente."""
+) -> Iterable[ApiPage]:
+    """Recorre el recurso de TMS o produce los payloads simulados de una fuente.
+
+    Las páginas de TMS se piden según se consumen y solo se pueden recorrer una vez.
+    """
     conf = config if config is not None else settings
     contract = DATASET_CONTRACTS.get(dataset)
     if contract is not None:
         active = client if client is not None else ApiClient(config=conf)
-        return tuple(iter_pages(active, contract.endpoint))
+        return iter_pages(active, contract.endpoint)
 
     source = next((name for name, value in DATASET_BY_SOURCE.items() if value == dataset), None)
     if source is None or dataset not in EXTERNAL_ENDPOINTS:
@@ -213,30 +222,38 @@ def extract_dataset(
     dataset: str,
     *,
     run_id: str,
-    pages: Sequence[ApiPage],
+    pages: Iterable[ApiPage],
     payloads: AppendOnlyCollection,
     drift_rows: AppendOnlyCollection,
     registry: RunRecorder,
     source_system: str | None = None,
     clock: Callable[[], datetime] | None = None,
 ) -> DatasetRunResult:
-    """Aterriza un dataset, registra su drift y deja la fila ``ok`` o ``blocked``."""
+    """Aterriza un dataset, registra su drift y deja la fila ``ok`` o ``blocked``.
+
+    Recorre ``pages`` una sola vez y no retiene ninguna. ``registry`` lleva la cuenta
+    de lo aterrizado, para que un fallo a mitad quede registrado con sus conteos.
+    """
     if dataset not in DATASET_ENDPOINTS:
         raise UnknownDatasetError(f"dataset de API desconocido: {dataset}")
     origin = source_system or SOURCE_BY_DATASET[dataset]
     now = clock if clock is not None else _utc_now
-    page_list = tuple(pages)
+    contract = DATASET_CONTRACTS.get(dataset)
 
     registry.ensure_tables()
     registry.upsert_datasets(updated_at=now())
-    landed = land_pages(payloads, page_list, run_id=run_id, source_system=origin, clock=now)
 
-    contract = DATASET_CONTRACTS.get(dataset)
-    entries = (
-        tuple(entry for page in page_list for entry in detect_page_drift(page, contract))
-        if contract is not None
-        else ()
-    )
+    registry.pages = 0
+    registry.documents = 0
+    found: list[DriftEntry] = []
+    for page in pages:
+        land_page(payloads, page, run_id=run_id, source_system=origin, ingested_at=now())
+        registry.pages += 1
+        registry.documents += len(page.data)
+        if contract is not None:
+            found.extend(detect_page_drift(page, contract))
+
+    entries = tuple(found)
     for entry in entries:
         record_drift(drift_rows, entry, run_id=run_id, source_system=origin, detected_at=now())
 
@@ -255,8 +272,8 @@ def extract_dataset(
         run_id=run_id,
         dataset=dataset,
         source_system=origin,
-        pages=len(landed),
-        documents=sum(len(page.data) for page in page_list),
+        pages=registry.pages,
+        documents=registry.documents,
         drift_count=0,
         status=STATUS_OK,
     )
@@ -288,8 +305,6 @@ def run_extraction(
     )
     try:
         pages = collect_pages(dataset, client=client, config=config, clock=now, on_date=on_date)
-        registry.pages = len(pages)
-        registry.documents = sum(len(page.data) for page in pages)
         return extract_dataset(
             dataset,
             run_id=run_id,
