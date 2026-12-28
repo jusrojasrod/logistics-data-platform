@@ -144,6 +144,11 @@ def test_summary_is_written_after_a_failure(
     assert "| `scheduler` | 500 MiB | `images` | 2 |" in text
 
 
+def test_summary_names_the_browser_of_the_captures(tmp_path: Path) -> None:
+    (tmp_path / "captures.json").write_text('{"chrome": "146.0.1.2"}', encoding="utf-8")
+    assert "Capturas tomadas con Chrome 146.0.1.2." in phase.write_summary([], tmp_path)
+
+
 def test_summary_without_phases_does_not_fail(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

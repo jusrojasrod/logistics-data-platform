@@ -377,7 +377,12 @@ def render_summary(phases: Sequence[Mapping[str, Any]]) -> str:
 
 def write_summary(values: Sequence[str], work_dir: Path = WORK_DIR) -> str:
     """Escribe ``summary.md`` y lo añade al resumen del run si GitHub indica dónde."""
-    text = redact(render_summary(read_phases(work_dir)), values)
+    text = render_summary(read_phases(work_dir))
+    captures = work_dir / "captures.json"
+    if captures.is_file():
+        version = json.loads(captures.read_text(encoding="utf-8"))["chrome"]
+        text += f"\nCapturas tomadas con Chrome {version}.\n"
+    text = redact(text, values)
     work_dir.mkdir(parents=True, exist_ok=True)
     (work_dir / "summary.md").write_text(text, encoding="utf-8")
     target = os.environ.get("GITHUB_STEP_SUMMARY")
