@@ -36,6 +36,8 @@ DATASETS: tuple[str, ...] = (
     schedule="0 * * * *",
     catchup=False,
     max_active_runs=1,
+    # Una fuente a la vez: en paralelo, cada tarea sería un proceso más en memoria.
+    max_active_tasks=1,
     is_paused_upon_creation=True,
     tags=["ingest", "api"],
     default_args={

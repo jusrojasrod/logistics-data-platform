@@ -90,6 +90,7 @@ Las líneas continuas funcionan hoy; las punteadas son extensiones que todavía 
 - **Incidencias y ofertas.** Hechos de incidencias de carriers ([`fact_carrier_incidents`](dbt/models/core/facts/fact_carrier_incidents.sql)) y de ofertas de carga con su respuesta ([`fact_carrier_tenders`](dbt/models/core/facts/fact_carrier_tenders.sql)), ligados a `fact_shipments` y `dim_carrier`.
 - **BI.** Dashboard de operación en Superset ([`operations_overview.yaml`](dashboards/superset/dashboards/operations_overview.yaml)) con el OTIF mensual ([`otif_monthly.yaml`](dashboards/superset/charts/otif_monthly.yaml)), versionado en YAML e importable con `make import-superset` ([`import_superset.sh`](scripts/import_superset.sh)), sobre una conexión de solo lectura.
 - **CI y estructura.** GitHub Actions ejecuta ruff, black, pytest, `dbt parse` y la verificación de estructura ([`ci.yml`](.github/workflows/ci.yml)); un segundo workflow ([`structure-guard.yml`](.github/workflows/structure-guard.yml)) aplica la allowlist de rutas de [`verify_structure.py`](scripts/verify_structure.py). sqlfluff corre en local con `make lint` y en pre-commit.
+- **Ensayo en GitHub Actions.** El workflow [`platform-rehearsal.yml`](.github/workflows/platform-rehearsal.yml), que solo se lanza a mano, levanta la plataforma desde cero en una máquina temporal, ejecuta con Airflow la ingesta, dbt y la medición de calidad, y prepara una página estática con las medidas y capturas de Superset y Airflow. **Es un ensayo puntual, no producción ni operación continua:** la máquina se destruye al terminar y ningún servicio queda en marcha. El ensayo del 2026-12-28 terminó sin errores, con 12 avisos de dbt y 4 de 17 reglas de calidad por debajo de su umbral y otra sin datos ([medidas](benchmarks/results/actions_rehearsal.md)). Los resultados se publican en <https://jusrojasrod.github.io/logistics-data-platform/> solo cuando se aprueban; hasta la primera aprobación, esa dirección responde 404. Cómo se lanza y se aprueba: [runbook, §2.2](docs/07_runbook.md#22-ensayo-en-github-actions).
 - **Mediciones.** Tiempo, memoria y disco del generador y de la ingesta batch, en [`tms_generator_scale.md`](benchmarks/results/tms_generator_scale.md) y [`erp_crm_generator_scale.md`](benchmarks/results/erp_crm_generator_scale.md).
 
 ## Resultados medidos
@@ -150,7 +151,7 @@ Conteo del 2026-11-23 sobre el repositorio, con `find`, `ls`, `dbt ls --resource
 | OTIF, OTD, In Full | `mart_operations` y dashboard de operación | por medir |
 | Costo por envío, margen bruto | pendiente (los hechos existen, falta el mart) | por medir |
 | Deadhead y utilización de flota | pendiente | por medir |
-| Calidad del dato (DQ Score) | pendiente | por medir |
+| Calidad del dato (DQ Score) | [`dag_governance_quality`](airflow/dags/dag_governance_quality.py) | medido en dos ejecuciones distintas, que no indican una mejora: 70.0000 el 2026-12-21 ([detalle](docs/06_quality_rules.md#54-resultados)) y 80 el 2026-12-28 ([ensayo](benchmarks/results/actions_rehearsal.md)), cada una sobre 815 916 filas evaluadas. Tasa de rechazo, aparte: por medir |
 | Rendimiento de consultas | consulta de referencia en `benchmarks/queries/` | por medir |
 | Escala del generador y de la ingesta batch | generación, publicación, extracción y carga | medida en [`benchmarks/results/`](benchmarks/results/) |
 

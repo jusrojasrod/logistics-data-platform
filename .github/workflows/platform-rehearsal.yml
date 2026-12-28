@@ -1,0 +1,114 @@
+# Ensayo puntual de la plataforma en una máquina temporal de GitHub. No es producción.
+name: platform-rehearsal
+
+on:
+  workflow_dispatch:
+    inputs:
+      simulate_failure:
+        description: Provocar un fallo al final para comprobar que no se publica
+        type: boolean
+        default: false
+
+permissions: {}
+
+jobs:
+  rehearsal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 270
+    permissions:
+      contents: read
+    concurrency:
+      group: platform-rehearsal
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Instalar el proyecto
+        run: python -m pip install -e .
+      - name: Crear contraseñas de un solo uso
+        run: python -m scripts.rehearsal.environment --mask
+      - name: Construir las imágenes
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: python -m scripts.rehearsal.phase run images
+      - name: Levantar los servicios
+        run: python -m scripts.rehearsal.phase run up
+      - name: Generar y cargar los datos sintéticos
+        run: python -m scripts.rehearsal.phase run seed
+      - name: Ejecutar dag_ingest_batch
+        run: python -m scripts.rehearsal.phase run ingest_batch
+      - name: Ejecutar dag_ingest_apis
+        run: python -m scripts.rehearsal.phase run ingest_apis
+      - name: Ejecutar dag_build_marts
+        run: python -m scripts.rehearsal.phase run build_marts
+      - name: Ejecutar dag_governance_quality
+        run: python -m scripts.rehearsal.phase run governance
+      - name: Importar los dashboards
+        run: python -m scripts.rehearsal.phase run superset
+      - name: Comprobar los resultados
+        run: python -m scripts.rehearsal.phase run checks
+      - name: Tomar las capturas
+        run: python -m scripts.rehearsal.phase run capture
+      - name: Generar la página
+        run: python -m scripts.rehearsal.phase run page
+      - name: Estado de los contenedores
+        if: failure()
+        run: docker ps -a --format 'table {{.Names}}\t{{.Status}}'
+      - name: Resumen de las medidas
+        if: always()
+        run: python -m scripts.rehearsal.phase summary
+      - name: Buscar contraseñas en los registros, el resumen, la página y las imágenes
+        id: search
+        if: always()
+        run: python -m scripts.rehearsal.secret_scan data/tmp/rehearsal/logs data/tmp/rehearsal
+      - name: Provocar un fallo
+        if: inputs.simulate_failure
+        run: |
+          echo "Fallo provocado con simulate_failure: no se sube ni se publica nada."
+          exit 1
+      # Los registros de las fases no se suben nunca.
+      - name: Subir la página para revisarla
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rehearsal-page
+          path: data/tmp/rehearsal/site
+          if-no-files-found: error
+          retention-days: 7
+      - name: Subir la página para publicarla
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: data/tmp/rehearsal/site
+          retention-days: 7
+      - name: Subir la imagen del fallo de las capturas
+        if: failure() && steps.search.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: capture-diagnostics
+          path: data/tmp/rehearsal/diagnostics
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # Espera la aprobación configurada en el entorno github-pages.
+  publish:
+    needs: rehearsal
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Publicar la página
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

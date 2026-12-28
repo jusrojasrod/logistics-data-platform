@@ -7,7 +7,9 @@ que ``verify-keys`` falla antes de comparar 0 = 0.
 
 from __future__ import annotations
 
+import gc
 import json
+import weakref
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
@@ -322,6 +324,117 @@ def test_run_extraction_records_a_failed_run_on_http_error() -> None:
     params = [entry[1] for entry in connection.statements if isinstance(entry[1], tuple)]
     assert any("insert into" in str(statement).lower() for statement in statements)
     assert any(row[5] == "failed" and row[9] == "ApiHttpError" for row in params)
+
+
+class GeneratedClient:
+    """Cliente que crea cada página al pedirla y cuenta las que siguen vivas."""
+
+    def __init__(
+        self, total: int, *, fail_at: int | None = None, drift_at: int | None = None
+    ) -> None:
+        self.total = total
+        self.fail_at = fail_at
+        self.drift_at = drift_at
+        self.created: list[weakref.ref[ApiPage]] = []
+        self.alive: list[int] = []
+
+    def fetch_page(self, endpoint: str, page: int = 1) -> ApiPage:
+        gc.collect()
+        self.alive.append(sum(ref() is not None for ref in self.created))
+        if page == self.fail_at:
+            raise ApiHttpError(500, endpoint, page)
+        item = _valid_item(page)
+        if page == self.drift_at:
+            item["ordered_weight_kg"] = "diez"
+        result = _page([item], number=page, total=self.total)
+        self.created.append(weakref.ref(result))
+        return result
+
+
+def _run_rows(connection: FakeConnection) -> list[tuple[Any, ...]]:
+    """Filas escritas en ``api_runs``, reconocibles por su ``run_id``."""
+    return [
+        params
+        for _, params in connection.statements
+        if isinstance(params, tuple) and params[0] == RUN
+    ]
+
+
+def test_run_extraction_keeps_at_most_one_page_alive() -> None:
+    payloads, drift_rows = _collections()
+    connection = FakeConnection()
+    client = GeneratedClient(50)
+
+    result = run_extraction(
+        "tms_shipments",
+        run_id=RUN,
+        connection=connection,
+        payloads=payloads,
+        drift_rows=drift_rows,
+        client=client,
+        clock=lambda: TIMESTAMP,
+    )
+
+    assert len(client.alive) == 50
+    assert max(client.alive) <= 1
+    assert (result.pages, result.documents, result.status) == (50, 50, "ok")
+    assert [doc["page"] for doc in payloads.documents] == list(range(1, 51))
+    assert [row[5:9] for row in _run_rows(connection)] == [("ok", 50, 50, 0)]
+
+
+def test_run_extraction_keeps_the_pages_received_before_a_failure() -> None:
+    payloads, drift_rows = _collections()
+    connection = FakeConnection()
+
+    with pytest.raises(ApiHttpError):
+        run_extraction(
+            "tms_shipments",
+            run_id=RUN,
+            connection=connection,
+            payloads=payloads,
+            drift_rows=drift_rows,
+            client=GeneratedClient(5, fail_at=3),
+            clock=lambda: TIMESTAMP,
+        )
+
+    assert [doc["page"] for doc in payloads.documents] == [1, 2]
+    assert drift_rows.documents == []
+    assert [row[5:10] for row in _run_rows(connection)] == [("failed", 2, 2, 0, "ApiHttpError")]
+
+
+def test_run_extraction_lands_every_page_before_recording_drift() -> None:
+    events: list[str] = []
+
+    class LoggedCollection(MemoryCollection):
+        def __init__(self, name: str, key: tuple[str, ...]) -> None:
+            super().__init__(key)
+            self.name = name
+
+        def insert_one(self, document: Mapping[str, Any]) -> Any:
+            events.append(f"{self.name} {document['page']}")
+            return super().insert_one(document)
+
+    class LoggedConnection(FakeConnection):
+        def execute(self, statement: Any, params: Any = None) -> Any:
+            if isinstance(params, tuple) and params[0] == RUN:
+                events.append(params[5])
+            return super().execute(statement, params)
+
+    connection = LoggedConnection()
+    with pytest.raises(ApiSchemaDriftError) as exc:
+        run_extraction(
+            "tms_shipments",
+            run_id=RUN,
+            connection=connection,
+            payloads=LoggedCollection("payload", UNIQUE_KEY),
+            drift_rows=LoggedCollection("drift", DRIFT_KEY),
+            client=GeneratedClient(3, drift_at=2),
+            clock=lambda: TIMESTAMP,
+        )
+
+    assert exc.value.drift_count == 1
+    assert events == ["payload 1", "payload 2", "payload 3", "drift 2", "blocked"]
+    assert [row[5:9] for row in _run_rows(connection)] == [("blocked", 3, 3, 1)]
 
 
 def test_verify_keys_fails_on_empty_source_table_before_comparing() -> None:

@@ -13,7 +13,7 @@ params:
   x_axis_sort_asc: true
   metrics:
   - catalog_freshness_minutes
-  groupby: [dataset_name]
+  groupby: []
   adhoc_filters:
   - clause: WHERE
     subject: day
