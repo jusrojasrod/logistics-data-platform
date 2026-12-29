@@ -139,6 +139,13 @@ El job `rehearsal` tardó unos 21 minutos en la suma de sus fases el 2026-12-28 
 
 Los artefactos duran 7 días: pasado ese plazo hay que lanzar otro ensayo. Un ensayo fallido no publica nada y las páginas anteriores siguen igual, con su fecha.
 
+**Actualizar las cifras del README.** El README no cambia solo: se actualiza a mano después de aprobar un ensayo con otras cifras.
+
+1. Con la plataforma local levantada y los mismos datos que el ensayo, guardar las filas de las consultas en `tests/fixtures/story_rows.json`. Las devuelve `story.fetch(checks.story_query)`, de [`story.py`](../scripts/rehearsal/story.py) y [`checks.py`](../scripts/rehearsal/checks.py).
+2. Rehacer los dibujos con `python -m scripts.rehearsal.readme_charts`.
+3. Cambiar textos, fecha y ejecución en [`README.md`](../README.md), en [`README.en.md`](README.en.md) y en [`data_story.md`](../benchmarks/results/data_story.md). `pytest -q tests/unit/test_readme_story.py` dice qué falta. También pueden fallar otras pruebas que leen esas filas y llevan cifras escritas a mano; se actualizan en el mismo cambio: `test_rehearsal_readme_charts.py`, `test_rehearsal_charts.py`, `test_rehearsal_story.py`, `test_rehearsal_story_page.py` y `test_rehearsal_checks.py`.
+4. Comparar las cifras con las tablas de la página publicada.
+
 **Leer un fallo.** El paso en rojo dice qué fase falló. El resumen del run sale también cuando algo falla, con la duración, el disco y la memoria de cada fase.
 
 | Señal | Qué significa | Qué hacer |
