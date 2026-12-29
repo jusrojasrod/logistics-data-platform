@@ -978,7 +978,7 @@ Un rechazo por DQ-002 no aparece ni en `stg_tms__shipments_valid` ni en `fact_sh
 
 ## 10. `marts`
 
-Los marts son agregados de consumo construidos por dbt a partir de `core`; no son hechos. `mart_operations` y `mart_commercial` son tablas que se reconstruyen en cada `dbt build`; `mart_governance` (§10.6) y `mart_data_quality` (§10.7) son vistas. El DAG `dag_build_marts` ejecuta esa construcción cada día a las 03:30 ([`07_runbook.md`](07_runbook.md) §2.1). El BI lee los marts y, para el detalle, `core.fact_shipments` (§10.3).
+Los marts son agregados de consumo construidos por dbt a partir de `core`, salvo las dos vistas de gobierno, que leen `meta`; no son hechos. `mart_operations` y `mart_commercial` son tablas que se reconstruyen en cada `dbt build`; `mart_governance` (§10.6) y `mart_data_quality` (§10.7) son vistas. El DAG `dag_build_marts` ejecuta esa construcción cada día a las 03:30 ([`07_runbook.md`](07_runbook.md) §2.1). El BI lee los marts y, para el detalle, `core.fact_shipments` (§10.3).
 
 dbt construye como `etl_writer`, que es el dueño de las tablas y vistas de `stg`, `quarantine`, `core` y `marts` y de las semillas de `meta`.
 

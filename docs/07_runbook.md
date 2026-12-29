@@ -142,8 +142,8 @@ El artefacto dura 7 días: pasado ese plazo hay que lanzar otro ensayo. Un ensay
 | `<dag>: failed` | Un DAG falló | Debajo están las últimas líneas de cada tarea fallida |
 | `checks:` | Una comprobación no se cumple: DAGs, dbt, conteos, calidad o contenedores | La línea dice cuál |
 | `capture:` con `fallos: N` | Una o más páginas no se pudieron capturar | Al final están todas; las imágenes, en el artefacto `capture-diagnostics` |
-| `capture: acceso de <usuario>, intento 1 de 2: <motivo>` | El primer acceso a Superset no terminó en 60 s y se probó otra vez | Nada, si después sale `intento 2 de 2: correcto`. Si no, mirar el motivo |
-| `credenciales rechazadas en el acceso de <usuario>` | Superset rechazó el usuario o la contraseña. No se reintenta | Revisar la fase que crea los usuarios |
+| `capture: acceso de <usuario>, intento 1 de 2: <motivo>` | El primer acceso a Superset o Airflow falló o no terminó en 60 s, y se probó otra vez | Nada, si después sale `intento 2 de 2: correcto`. Si no, mirar el motivo |
+| `credenciales rechazadas en el acceso de <usuario>` | Superset o Airflow rechazó el usuario o la contraseña. No se reintenta | Revisar la fase que crea los usuarios |
 | `secret_scan:` con coincidencias | Una contraseña del ensayo aparece en un registro, en el resumen o en la página | No se sube nada. Corregir la causa antes de repetir |
 
 Las contraseñas del ensayo se crean en cada ejecución y desaparecen con la máquina; en los registros salen como `***`.
