@@ -14,8 +14,8 @@
 # valor de los YAML llegue a los objetos existentes. Después se aplican roles, usuarios, matriz y RLS con
 # `superset_access.py`.
 #
-# Al terminar, comprueba en Superset por uuid que existen la base, los cuatro
-# datasets, los 20 charts y los cuatro dashboards de los YAML, imprime su
+# Al terminar, comprueba en Superset por uuid que existen la base, los cinco
+# datasets, los 21 charts y los cuatro dashboards de los YAML, imprime su
 # tipo y nombre, y cuenta datasets, charts, dashboards publicados, roles,
 # asociaciones dashboard-rol y RLS. Un uuid ausente o un recuento distinto
 # del esperado sale con código 1.
@@ -165,10 +165,10 @@ verify_uuids() {
     collect_uuids dataset_uuids "${SRC_DIR}"/datasets/*.yaml
     collect_uuids chart_uuids "${SRC_DIR}"/charts/*.yaml
     collect_uuids dashboard_uuids "${SRC_DIR}"/dashboards/*.yaml
-    if [[ ${#dataset_uuids[@]} -ne 4 ||
-        ${#chart_uuids[@]} -ne 20 ||
+    if [[ ${#dataset_uuids[@]} -ne 5 ||
+        ${#chart_uuids[@]} -ne 21 ||
         ${#dashboard_uuids[@]} -ne 4 ]]; then
-        echo "Error: se esperaban 4 datasets, 20 charts y 4 dashboards" >&2
+        echo "Error: se esperaban 5 datasets, 21 charts y 4 dashboards" >&2
         exit 1
     fi
     local args=(--database "${database_uuid}")
@@ -234,8 +234,8 @@ with app.app_context():
     from sqlalchemy import text
 
     expected_counts = [
-        ("datasets en marts/core", "select count(*) from tables where schema in ('marts', 'core')", 4),
-        ("charts", "select count(*) from slices", 20),
+        ("datasets en marts/core", "select count(*) from tables where schema in ('marts', 'core')", 5),
+        ("charts", "select count(*) from slices", 21),
         ("dashboards publicados", "select count(*) from dashboards where published", 4),
         (
             "roles gestionados",

@@ -7,8 +7,8 @@ Los YAML de esta carpeta son la fuente de verdad versionada de los dashboards, l
 | Ruta | Contenido |
 |---|---|
 | `databases/` | Conexión de solo lectura a la base `nexora` con el rol `bi_reader`; la contraseña va enmascarada |
-| `datasets/` | Cuatro datasets con sus columnas y métricas |
-| `charts/` | Veinte gráficos, agrupados por dashboard |
+| `datasets/` | Cinco datasets con sus columnas y métricas |
+| `charts/` | Veintiún gráficos, agrupados por dashboard |
 | `dashboards/` | Cuatro dashboards publicados, con su layout y filtros |
 | `roles.yaml` | Roles gestionados, usuarios de prueba y matriz dashboard-rol |
 | `rls/` | Regla RLS del rol `Carrier_Externo` y mapeo estático usuario-`carrier_key` |
@@ -21,7 +21,8 @@ Cada dataset lee una sola tabla ya publicada; ninguno lee `raw`, `stg` ni `quara
 |---|---|---|
 | `mart_operations` | `marts.mart_operations` | OTD, In Full y OTIF del dashboard «Operación» |
 | `mart_commercial` | `marts.mart_commercial` | Ingreso facturado, costos, margen y precisión de factura de «Comercial y rentabilidad», con serie por `currency_code` en las métricas monetarias |
-| `mart_governance` | `marts.mart_governance` | Frescura y cobertura del catálogo, SLO, ejecuciones y drift de «Calidad y gobierno»; el DQ Score se muestra como pendiente, sin datos |
+| `mart_governance` | `marts.mart_governance` | Frescura y cobertura del catálogo, SLO, ejecuciones y drift de «Calidad y gobierno» |
+| `mart_data_quality` | `marts.mart_data_quality` | DQ Score de la última medición, con su día y sus filas evaluadas, y reglas que no cumplen o no tienen dato, en «Calidad y gobierno» |
 | `fact_shipments` | `core.fact_shipments` | Detalle por envío de «Mi operación»: códigos, claves, fechas y banderas, sin datos personales |
 
 Dentro de `core`, `bi_reader` solo tiene `SELECT` sobre `core.fact_shipments`, sin escritura; dbt concede ese permiso al construir el modelo.
@@ -54,6 +55,8 @@ Sin la flag, la cláusula no se renderiza y cada carrier vería cero filas propi
 
 El dataset `fact_shipments` fija `cache_timeout: -1` (`CACHE_DISABLED_TIMEOUT` en Superset 6.0.0) para desactivar la caché de datos. La clave de caché de Superset no distingue la RLS renderizada por usuario: usa la plantilla sin resolver, así que una caché activa devolvería a un carrier las filas cacheadas por otro. Con `-1` cada petición va al warehouse y no se escribe caché.
 
+El dataset `mart_data_quality` también fija `cache_timeout: -1`, por otro motivo: la medición llega después de construir los marts, y una caché de una hora mostraría la anterior.
+
 ## Usuarios de prueba
 
 `roles.yaml` declara seis usuarios locales para comprobar la matriz y la RLS:
@@ -84,7 +87,7 @@ Comparten la contraseña de la variable `SUPERSET_BI_TEST_PASSWORD`, que se defi
 4. Descomprimir el bundle y copiar sus YAML a la carpeta que corresponda (`databases/`, `datasets/`, `charts/`, `dashboards/`), con la contraseña enmascarada.
 5. Revisar el diff de los YAML antes de versionar: nombres, descripciones, consultas y ausencia de credenciales.
 
-La importación es idempotente: ejecutar `make import-superset` dos veces seguidas deja los mismos recuentos (4 datasets, 20 charts, 4 dashboards publicados, 12 asociaciones dashboard-rol y 1 regla RLS) y el árbol de git sin cambios.
+La importación es idempotente: ejecutar `make import-superset` dos veces seguidas deja los mismos recuentos (5 datasets, 21 charts, 4 dashboards publicados, 12 asociaciones dashboard-rol y 1 regla RLS) y el árbol de git sin cambios.
 
 Para comprobar accesos sin reimportar:
 
@@ -92,7 +95,7 @@ Para comprobar accesos sin reimportar:
 bash scripts/import_superset.sh --access-check
 ```
 
-Revisa roles, usuarios, matriz y RLS, evalúa la cláusula ya renderizada para cada usuario carrier (filas propias mayores que cero y ninguna fila de otro carrier), consulta la API HTTP de Superset (`/api/v1/security/login` y `/api/v1/chart/data`) en los dos órdenes de usuarios para comprobar que cada carrier recibe solo su `carrier_key` y confirma que las columnas de los datasets existen.
+Revisa roles, usuarios, matriz y RLS, evalúa la cláusula ya renderizada para cada usuario carrier (filas propias mayores que cero y ninguna fila de otro carrier), consulta la API HTTP de Superset (`/api/v1/security/login` y `/api/v1/chart/data`) en los dos órdenes de usuarios para comprobar que cada carrier recibe solo su `carrier_key`, comprueba que `bi_carrier_alpha` recibe un 403 al pedir `mart_data_quality` y `bi_governance` no, y confirma que las columnas de los datasets existen.
 
 ## Exposición local
 

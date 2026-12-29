@@ -30,11 +30,18 @@ Dashboard: Any = None
 RowLevelSecurityFilter: Any = None
 Slice: Any = None
 
-DATASETS = ("mart_operations", "mart_commercial", "mart_governance", "fact_shipments")
+DATASETS = (
+    "mart_operations",
+    "mart_commercial",
+    "mart_governance",
+    "mart_data_quality",
+    "fact_shipments",
+)
 ALLOWED_TABLES = {
     ("marts", "mart_operations"),
     ("marts", "mart_commercial"),
     ("marts", "mart_governance"),
+    ("marts", "mart_data_quality"),
     ("core", "fact_shipments"),
 }
 EXPECTED_ROLES = 5
@@ -44,6 +51,14 @@ EXPECTED_ASSOCIATIONS = 12
 
 class AccessError(RuntimeError):
     """Error de configuracion o de estado que impide aplicar los accesos."""
+
+
+class HttpStatusError(AccessError):
+    """La API respondio con un codigo de error."""
+
+    def __init__(self, url: str, code: int, detail: str) -> None:
+        super().__init__(f"{url} devolvio HTTP {code}: {detail}")
+        self.code = code
 
 
 def load_models() -> None:
@@ -380,7 +395,7 @@ def request_json(url: str, payload: dict[str, Any], headers: dict[str, str]) -> 
             return json.load(response)
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", errors="replace")[:500]
-        raise AccessError(f"{url} devolvio HTTP {exc.code}: {detail}") from exc
+        raise HttpStatusError(url, exc.code, detail) from exc
     except urllib.error.URLError as exc:
         raise AccessError(f"no se pudo conectar con {url}: {exc.reason}") from exc
 
@@ -419,20 +434,21 @@ def http_auth_headers(username: str) -> dict[str, str]:
     return {"Cookie": f"session={cookie}"}
 
 
-def http_chart_keys(
+def http_chart_rows(
     headers: dict[str, str],
     datasource_id: int,
     chart_id: int,
     dashboard_id: int,
-) -> set[str]:
-    """Consulta /api/v1/chart/data pidiendo solo carrier_key y devuelve las claves vistas."""
+    column: str,
+) -> list[Any]:
+    """Consulta /api/v1/chart/data pidiendo una sola columna y devuelve las filas."""
     body = request_json(
         f"{superset_base_url()}/api/v1/chart/data",
         {
             "datasource": {"id": datasource_id, "type": "table"},
             "queries": [
                 {
-                    "columns": ["carrier_key"],
+                    "columns": [column],
                     "metrics": [],
                     "row_limit": 10000,
                     "filters": [],
@@ -458,7 +474,17 @@ def http_chart_keys(
     results = body.get("result") if isinstance(body, dict) else None
     if not results:
         raise AccessError("la API de chart/data no devolvio resultados")
-    rows = results[0].get("data", [])
+    return results[0].get("data", [])
+
+
+def http_chart_keys(
+    headers: dict[str, str],
+    datasource_id: int,
+    chart_id: int,
+    dashboard_id: int,
+) -> set[str]:
+    """Claves de carrier que recibe el usuario."""
+    rows = http_chart_rows(headers, datasource_id, chart_id, dashboard_id, "carrier_key")
     return {
         str(row["carrier_key"])
         for row in rows
@@ -523,6 +549,48 @@ def check_http_carrier_queries(configs: list[dict[str, Any]], errors: list[str])
                 )
 
 
+def check_http_quality_access(errors: list[str]) -> None:
+    """La medicion de calidad la recibe Gobierno; un carrier externo, un 403."""
+    table = get_table_or_none({"schema": "marts", "table_name": "mart_data_quality"})
+    slugs = ("data-quality", "my-operations")
+    dashboards = {
+        item.slug: item for item in db.session.query(Dashboard).filter(Dashboard.slug.in_(slugs))
+    }
+    if table is None or set(dashboards) != set(slugs):
+        errors.append("falta marts.mart_data_quality o uno de sus dashboards de prueba")
+        return
+    charts = [item for item in dashboards["data-quality"].slices if item.datasource_id == table.id]
+    if not charts:
+        errors.append("data-quality no tiene graficos sobre marts.mart_data_quality")
+        return
+    # El carrier lo intenta tambien declarando su propio dashboard.
+    for username, slug, expected in (
+        ("bi_governance", "data-quality", 200),
+        ("bi_carrier_alpha", "data-quality", 403),
+        ("bi_carrier_alpha", "my-operations", 403),
+    ):
+        try:
+            http_chart_rows(
+                http_auth_headers(username),
+                table.id,
+                charts[0].id,
+                dashboards[slug].id,
+                "rule_id",
+            )
+            code, detail = 200, ""
+        except HttpStatusError as exc:
+            code, detail = exc.code, f" ({exc})"
+        except AccessError as exc:
+            errors.append(f"la consulta de {username} a mart_data_quality fallo: {exc}")
+            continue
+        print(f"HTTP mart_data_quality usuario {username} dashboard {slug}: {code}")
+        if code != expected:
+            errors.append(
+                f"{username} recibio {code} de mart_data_quality con {slug}; "
+                f"se esperaba {expected}{detail}"
+            )
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -576,6 +644,7 @@ def main() -> int:
             check_columns(errors)
             check_carrier_queries(rls_configs, errors)
             check_http_carrier_queries(rls_configs, errors)
+            check_http_quality_access(errors)
         except AccessError as exc:
             db.session.rollback()
             print(f"Error: {exc}", file=sys.stderr)

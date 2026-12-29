@@ -1,0 +1,168 @@
+table_name: mart_data_quality
+main_dttm_col: measured_on
+description: >-
+  Mediciones de calidad con el nombre, el umbral y el resultado de cada regla:
+  una fila por ejecución, regla y dataset. El DQ Score es la fila scorecard. No
+  usa caché: la medición llega después de construir los marts.
+default_endpoint: null
+offset: 0
+cache_timeout: -1
+catalog: null
+schema: marts
+sql: null
+params: null
+template_params: null
+filter_select_enabled: true
+fetch_values_predicate: null
+extra: null
+normalize_columns: false
+always_filter_main_dttm: false
+uuid: dd6179b0-2c68-48ee-93c2-aa9c8f3e0222
+metrics: []
+columns:
+- column_name: run_id
+  verbose_name: Ejecución
+  is_dttm: false
+  is_active: true
+  type: TEXT
+  advanced_data_type: null
+  groupby: false
+  filterable: true
+  expression: null
+  description: Ejecución del gobierno que hizo la medición; parte del grano.
+  python_date_format: null
+  extra: null
+- column_name: rule_id
+  verbose_name: Código
+  is_dttm: false
+  is_active: true
+  type: TEXT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: null
+  description: Código de la regla, o scorecard para el DQ Score; parte del grano.
+  python_date_format: null
+  extra: null
+- column_name: dataset_name
+  verbose_name: Dataset
+  is_dttm: false
+  is_active: true
+  type: TEXT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: null
+  description: Dataset evaluado; parte del grano.
+  python_date_format: null
+  extra: null
+- column_name: measured_on
+  verbose_name: Día de la medición (UTC)
+  is_dttm: true
+  is_active: true
+  type: DATE
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: null
+  description: Día de la medición, en UTC; columna temporal del dataset.
+  python_date_format: null
+  extra: null
+- column_name: measured_at
+  verbose_name: Hora de la medición
+  is_dttm: false
+  is_active: true
+  type: TIMESTAMP WITH TIME ZONE
+  advanced_data_type: null
+  groupby: false
+  filterable: true
+  expression: null
+  description: Marca de tiempo de la medición.
+  python_date_format: null
+  extra: null
+- column_name: component
+  verbose_name: Componente
+  is_dttm: false
+  is_active: true
+  type: TEXT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: null
+  description: Componente del DQ Score al que aporta la regla.
+  python_date_format: null
+  extra: null
+- column_name: value
+  verbose_name: Valor
+  is_dttm: false
+  is_active: true
+  type: NUMERIC
+  advanced_data_type: null
+  groupby: false
+  filterable: true
+  expression: null
+  description: Valor medido; nulo si no había nada que evaluar. En el DQ Score, de 0 a 100.
+  python_date_format: null
+  extra: null
+- column_name: threshold
+  verbose_name: Umbral
+  is_dttm: false
+  is_active: true
+  type: TEXT
+  advanced_data_type: null
+  groupby: false
+  filterable: true
+  expression: null
+  description: Umbral vigente de la regla, no el del día de la medición.
+  python_date_format: null
+  extra: null
+- column_name: rows_evaluated
+  verbose_name: Filas evaluadas
+  is_dttm: false
+  is_active: true
+  type: BIGINT
+  advanced_data_type: null
+  groupby: false
+  filterable: true
+  expression: null
+  description: Filas evaluadas; en la frescura, tablas o fuentes.
+  python_date_format: null
+  extra: null
+- column_name: rule_name
+  verbose_name: Regla
+  is_dttm: false
+  is_active: true
+  type: TEXT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: null
+  description: Nombre de la regla, o DQ Score.
+  python_date_format: null
+  extra: null
+- column_name: result
+  verbose_name: Resultado
+  is_dttm: false
+  is_active: true
+  type: TEXT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: null
+  description: Cumple, No cumple o Sin dato; nulo en la fila del DQ Score, que no es una regla.
+  python_date_format: null
+  extra: null
+- column_name: is_latest_measurement
+  verbose_name: Última medición
+  is_dttm: false
+  is_active: true
+  type: BOOLEAN
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: null
+  description: Indica si la fila es de la última medición.
+  python_date_format: null
+  extra: null
+version: 1.0.0
+database_uuid: 4243893f-90c3-46e5-9bbc-1fb10659a432

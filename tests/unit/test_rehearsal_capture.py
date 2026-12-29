@@ -219,7 +219,7 @@ def test_expected_charts_are_read_from_the_dashboards() -> None:
         capture.read_dashboard(name) for names in capture.SUPERSET_USERS.values() for name in names
     ]
     assert [(item.file, item.charts) for item in targets] == list(
-        zip(FILES[:4], (5, 8, 6, 1), strict=True)
+        zip(FILES[:4], (5, 8, 7, 1), strict=True)
     )
 
 

@@ -1,8 +1,9 @@
 dashboard_title: Calidad y gobierno
 description: >-
   Frescura del catálogo, cumplimiento de SLO, ejecuciones del pipeline,
-  cobertura documental, drift observado y DQ Score (sin datos) sobre el mart
-  de gobierno. Frescura y cobertura son métricas propias del mart.
+  cobertura documental, drift observado, DQ Score de la última medición y
+  reglas que no cumplen o no tienen dato. Frescura y cobertura son métricas
+  propias del mart de gobierno.
 css: ''
 slug: data-quality
 certified_by: ''
@@ -86,7 +87,7 @@ position:
     meta:
       chartId: 6
       height: 50
-      sliceName: DQ Score (sin datos)
+      sliceName: DQ Score de la última medición
       uuid: b9b51869-a07e-4134-ac28-ef95a59eebfa
       width: 6
     parents:
@@ -94,12 +95,28 @@ position:
     - GRID_ID
     - ROW-quality
     type: CHART
+  CHART-dq-rules:
+    children: []
+    id: CHART-dq-rules
+    meta:
+      chartId: 7
+      height: 40
+      sliceName: Reglas que no cumplen o no tienen dato
+      uuid: dca93c40-d603-4dca-9838-7babc8ada9c4
+      width: 12
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-dq-rules
+    type: CHART
   DASHBOARD_VERSION_KEY: v2
   GRID_ID:
     children:
     - ROW-catalog
     - ROW-pipeline
     - ROW-quality
+    - ROW-dq-notes
+    - ROW-dq-rules
     id: GRID_ID
     parents:
     - ROOT_ID
@@ -109,6 +126,22 @@ position:
     meta:
       text: Calidad y gobierno
     type: HEADER
+  MARKDOWN-dq-notes:
+    children: []
+    id: MARKDOWN-dq-notes
+    meta:
+      code: >-
+        **Cómo leer el DQ Score.** Los datos son sintéticos y traen defectos a
+        propósito. Cada regla vale 100 si cumple su umbral y 0 si no: el valor
+        no es un logro ni una mejora. El día está en UTC. Tasa de rechazo: por
+        medir.
+      height: 12
+      width: 12
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-dq-notes
+    type: MARKDOWN
   ROOT_ID:
     children:
     - GRID_ID
@@ -119,6 +152,26 @@ position:
     - CHART-freshness
     - CHART-slo-compliance
     id: ROW-catalog
+    meta:
+      background: BACKGROUND_TRANSPARENT
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    type: ROW
+  ROW-dq-notes:
+    children:
+    - MARKDOWN-dq-notes
+    id: ROW-dq-notes
+    meta:
+      background: BACKGROUND_TRANSPARENT
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    type: ROW
+  ROW-dq-rules:
+    children:
+    - CHART-dq-rules
+    id: ROW-dq-rules
     meta:
       background: BACKGROUND_TRANSPARENT
     parents:
@@ -183,6 +236,11 @@ metadata:
       crossFilters:
         scope: global
         chartsInScope: []
+    '7':
+      id: 7
+      crossFilters:
+        scope: global
+        chartsInScope: []
   global_chart_configuration:
     scope:
       rootPath:
@@ -195,5 +253,6 @@ metadata:
     - 4
     - 5
     - 6
+    - 7
   cross_filters_enabled: false
 version: 1.0.0
