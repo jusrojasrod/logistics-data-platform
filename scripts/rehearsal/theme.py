@@ -118,7 +118,8 @@ summary { padding: 6px 0; color: var(--blue); font-size: 15px; cursor: pointer; 
 }
 @media print {
   .hero { padding: 0; background: var(--white); }
-  .hero, .hero * { color: var(--ink); }
+  /* Más fuerte que cualquier color de la cabecera: en papel el fondo es blanco. */
+  .hero, .hero * { color: var(--ink) !important; }
   h1, h2, h3 { break-after: avoid; }
   figure, img, svg, tr { break-inside: avoid; }
   summary { display: none; }

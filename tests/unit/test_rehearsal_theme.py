@@ -54,6 +54,13 @@ def test_every_text_color_has_a_checked_pair() -> None:
     assert used <= checked
 
 
+def test_printed_header_is_dark_on_white() -> None:
+    printed = theme.STYLE.split("@media print")[1]
+    # Sin `!important`, los colores claros de la cabecera ganan y no se leen sobre el papel.
+    assert ".hero, .hero * { color: var(--ink) !important; }" in printed
+    assert "background: var(--white)" in printed
+
+
 def test_style_needs_nothing_external_and_does_not_move() -> None:
     for forbidden in ("url(", "@import", "@font-face", "http", "smooth", "animation"):
         assert forbidden not in theme.STYLE
