@@ -17,6 +17,28 @@ def test_every_pair_has_enough_contrast(color: str, background: str, minimum: fl
     assert theme.contrast(theme.PALETTE[color], theme.PALETTE[background]) >= minimum
 
 
+# Las parejas que también existen en el tema oscuro: las que usan los dibujos del README.
+DARK_PAIRS = [
+    pair for pair in theme.CONTRAST_PAIRS if {pair[0], pair[1]} <= theme.DARK_PALETTE.keys()
+]
+
+
+@pytest.mark.parametrize("palette", [theme.PALETTE, theme.DARK_PALETTE], ids=["light", "dark"])
+@pytest.mark.parametrize(("color", "background", "minimum"), DARK_PAIRS)
+def test_chart_pairs_have_enough_contrast_in_both_themes(
+    palette: dict[str, str], color: str, background: str, minimum: float
+) -> None:
+    assert theme.contrast(palette[color], palette[background]) >= minimum
+
+
+def test_dark_palette_stays_out_of_the_pages() -> None:
+    assert len(DARK_PAIRS) == 9
+    assert theme.DARK_PALETTE.keys() <= theme.PALETTE.keys()
+    for color in theme.DARK_PALETTE.values():
+        assert re.fullmatch(r"#[0-9a-f]{6}", color)
+        assert color not in theme.STYLE
+
+
 def test_contrast_follows_the_standard() -> None:
     assert theme.contrast("#000000", "#ffffff") == pytest.approx(21)
     assert theme.contrast("#ffffff", "#ffffff") == pytest.approx(1)

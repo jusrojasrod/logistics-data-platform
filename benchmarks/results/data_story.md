@@ -37,6 +37,27 @@ Los dos se calculan con fracciones exactas y se redondean una sola vez, a dos de
 - El costo no incluye el recargo de combustible de los transportistas ni el mantenimiento o la depreciación de la flota.
 - Los demás indicadores de operación y finanzas siguen **por medir**.
 
+## Cifras de los hallazgos
+
+Las cifras de los cuatro hallazgos que cuenta el [README](../../README.md). Son de otro ensayo del mismo día, el que generó la página publicada.
+
+| | |
+|---|---|
+| Fecha de las comprobaciones | 2026-12-29 18:05:35 UTC |
+| Ejecución | [52577739408](https://github.com/jusrojasrod/logistics-data-platform/actions/runs/52577739408) |
+| Commit | [`6062a7cdac9bde34ea8103e9af7ad57e9c6a2bb3`](https://github.com/jusrojasrod/logistics-data-platform/commit/6062a7cdac9bde34ea8103e9af7ad57e9c6a2bb3) |
+
+| Hallazgo | Cifras |
+|---|---|
+| Motivos | 14 328 incumplimientos (28.99 %): tarde 7 994 (55.8 %), no entregados 3 587 (25.0 %), a tiempo pero incompletos 2 593 (18.1 %), sin fecha prometida 154 (1.1 %). Retraso mediano, 12.0 horas |
+| Meses | Abril, mayo, octubre y noviembre 67.3 %; resto 72.7 %; 5.4 puntos menos. 48 929 envíos cerrados |
+| Tarifas | COP por km: 3 035, 3 625 y 4 213 (39 % más). Cumplen 71.2, 70.9 y 70.7 % (0.6 puntos menos). 24 588 envíos cerrados y 22 311 con liquidación |
+| Enero | Cada serie frente a su propia mediana. Con la fecha de cada costo, mediana de 2 102 760 COP: 22.2 % en 2025 y 25.1 % en 2026. Por mes de recogida, mediana de 2 108 767 COP: 0.4 % y −2.1 % |
+
+Las diferencias se calculan antes de redondear. Las consultas están en [`story.py`](../../scripts/rehearsal/story.py).
+
+La [página publicada](https://jusrojasrod.github.io/logistics-data-platform/) muestra estas cifras, salvo cinco que se calculan con sus tablas: 28.99 %, 22.2 %, 25.1 %, 0.4 % y −2.1 %. Las dos medianas también salen de esas tablas. `OP-01` y `FI-07` dieron lo mismo en las dos ejecuciones.
+
 ## Consultas
 
 Las ejecuta [`story.py`](../../scripts/rehearsal/story.py) sobre la base `nexora`, con el rol `dq_runner` y en solo lectura.

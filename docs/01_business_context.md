@@ -37,6 +37,8 @@ La operación cubre recogida en origen, tránsito —con una o varias paradas—
 - ¿Cuál es el cumplimiento OTIF por cliente, carrier y ruta?
 - ¿Dónde se concentran los retrasos y por qué?
 - ¿Cuánto tarda realmente un envío frente a lo prometido?
+- ¿En qué fallan los envíos que no cumplen?
+- ¿Cuándo baja el servicio?
 
 **Costo y rentabilidad**
 
@@ -44,6 +46,8 @@ La operación cubre recogida en origen, tránsito —con una o varias paradas—
 - ¿Cuál es el margen por cliente y por ruta?
 - ¿Qué proporción de los kilómetros se recorre en vacío?
 - ¿Cómo rinde cada transportador?
+- ¿Las tarifas más altas vienen con mejor servicio?
+- ¿Subió de verdad el costo por envío en enero?
 
 **Datos y gobierno**
 
@@ -51,6 +55,8 @@ La operación cubre recogida en origen, tránsito —con una o varias paradas—
 - ¿Quién es el dueño de cada dominio?
 - ¿Qué información es sensible y quién puede verla?
 - ¿De dónde viene cada indicador?
+
+El README responde cuatro de ellas, las dos últimas de «Operación» y las dos últimas de «Costo y rentabilidad»: [lo que dicen los datos](../README.md#lo-que-dicen-los-datos).
 
 ## 5. Alcance del proyecto
 
