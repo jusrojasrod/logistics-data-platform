@@ -1,7 +1,8 @@
 """Construcción diaria de ``core`` y ``marts`` con un único ``dbt build``.
 
-``prepare_inputs`` instala los paquetes de dbt si faltan y hace la primera carga de
-``raw.api_items`` si algún recurso no tiene filas. ``dbt_build`` construye y prueba el
+``prepare_inputs`` instala los paquetes de dbt si faltan, crea las tablas derivadas de
+``meta`` si no existen, porque ``marts.mart_data_quality`` las lee, y hace la primera carga
+de ``raw.api_items`` si algún recurso no tiene filas. ``dbt_build`` construye y prueba el
 proyecto completo con Cosmos, conectado como ``etl_writer`` (``dbt/profiles.yml``), en
 un proceso aparte: al terminar libera su memoria y, si vence el tiempo límite, Airflow
 lo detiene. Cosmos trabaja en una carpeta temporal, así que ``publish_artifacts`` copia
@@ -48,11 +49,17 @@ RETRY_DELAY = timedelta(minutes=5)
 def dag_build_marts() -> None:
     @task(execution_timeout=timedelta(minutes=5))
     def prepare_inputs() -> dict[str, object]:
-        """Instala los paquetes que falten y expone los recursos de la API sin filas."""
+        """Instala los paquetes y crea las tablas que falten; expone la API sin filas."""
+        import psycopg
+
+        from nexora.common.config import settings
+        from nexora.governance.schema import ensure_tables
         from nexora.ingestion.api.initial_load import run_initial_load
         from nexora.transformation.dbt_project import ensure_packages
 
         installed = ensure_packages(DBT_DIR)
+        with psycopg.connect(settings.etl_conninfo()) as conn:
+            ensure_tables(conn)
         loaded = run_initial_load()
         return {
             "packages_installed": installed,

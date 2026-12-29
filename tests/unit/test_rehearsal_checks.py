@@ -44,6 +44,7 @@ def _quality(score: str | None = "97.5") -> list[dict[str, Any]]:
     return [
         {
             "rule_id": rule,
+            "dataset_name": "core.fact_shipments",
             "value": value,
             "rows_evaluated": 10,
             "measured_on": "2026-12-28",
@@ -51,6 +52,17 @@ def _quality(score: str | None = "97.5") -> list[dict[str, Any]]:
         }
         for rule, value in (("DQ-001", "100"), ("DQ-006c", None), ("scorecard", score))
     ]
+
+
+def _view(rule: str = "", **changes: Any) -> list[dict[str, Any]]:
+    """La vista que corresponde a ``_quality``, con los cambios de una regla."""
+    results = {"DQ-001": "Cumple", "DQ-006c": "Sin dato", "scorecard": None}
+    rows = [
+        {key: value for key, value in row.items() if key != "alerted"}
+        | {"run_id": RUN, "result": results[row["rule_id"]]}
+        for row in _quality()
+    ]
+    return [row | changes if row["rule_id"] == rule else row for row in rows]
 
 
 def _container(name: str, **changes: Any) -> dict[str, Any]:
@@ -204,13 +216,25 @@ def test_import_error_stops_before_triggering(monkeypatch: pytest.MonkeyPatch) -
 
 
 def _verify(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *, rows: int = 5, statuses: str = "success"
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    *,
+    rows: int = 5,
+    statuses: str = "success",
+    view: list[dict[str, Any]] | None = None,
+    stored: list[dict[str, Any]] | None = None,
+    reads_view: bool = True,
+    reads_rules: bool = False,
 ) -> list[str]:
     def run_query(database: str, statement: str) -> list[dict[str, Any]]:
         if "from dag_run" in statement or "meta.pipeline_runs" in statement:
             return _dag_runs()
+        if "has_table_privilege" in statement:
+            return [{"reads_view": reads_view, "reads_rules": reads_rules}]
+        if "marts.mart_data_quality" in statement:
+            return _view() if view is None else view
         if "meta.dq_results" in statement:
-            return _quality()
+            return stored or _quality()
         return [{"total": 2 if "meta.dq_rules" in statement else rows}]
 
     monkeypatch.setattr(
@@ -250,6 +274,62 @@ def test_verify_leaves_no_results_when_something_fails(
 
     assert len(problems) == len(checks.TABLES) + 1
     assert not (tmp_path / "results.json").exists()
+
+
+VIEW = "marts.mart_data_quality"
+ALERTED = [row | {"alerted": row["rule_id"] == "DQ-001"} for row in _quality()]
+
+
+@pytest.mark.parametrize(
+    ("changes", "problems"),
+    [
+        ({}, []),
+        (
+            {"view": [row | {"run_id": "manual__x"} for row in _view()]},
+            [f"{VIEW}: la última medición es manual__x; se espera {RUN}"],
+        ),
+        (
+            {"view": _view("scorecard", value="80")},
+            [f"{VIEW}: scorecard en core.fact_shipments, value 80; se espera 97.5"],
+        ),
+        ({"view": _view()[1:]}, [f"{VIEW}: falta DQ-001 en core.fact_shipments"]),
+        (
+            {"stored": ALERTED},
+            [f"{VIEW}: DQ-001 en core.fact_shipments, result Cumple; se espera No cumple"],
+        ),
+        ({"reads_view": False}, [f"bi_reader no puede leer {VIEW}"]),
+        ({"reads_rules": True}, ["bi_reader puede leer meta.dq_rules"]),
+    ],
+    ids=[
+        "coincide",
+        "otra-ejecucion",
+        "otro-valor",
+        "falta-una-regla",
+        "resultado-sin-su-alerta",
+        "sin-permiso-en-la-vista",
+        "con-permiso-en-las-reglas",
+    ],
+)
+def test_quality_view_matches_the_stored_results(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, changes: dict[str, Any], problems: list[str]
+) -> None:
+    assert _verify(monkeypatch, tmp_path, **changes) == problems
+    assert (tmp_path / "results.json").exists() is not bool(problems)
+
+
+def test_quality_view_differences_are_all_listed() -> None:
+    stored = _quality()
+    assert checks.quality_view_problems(stored, [], RUN) == [
+        f"{VIEW}: la última medición es ninguna; se espera {RUN}"
+    ]
+    changed = _view("DQ-001", measured_on="2026-12-27", rows_evaluated=9)
+    extra = changed[0] | {"rule_id": "DQ-099"}
+    assert checks.quality_view_problems(stored, [*changed, extra, extra], RUN) == [
+        f"{VIEW}: DQ-099 en core.fact_shipments aparece 2 veces",
+        f"{VIEW}: DQ-001 en core.fact_shipments, measured_on 2026-12-27; se espera 2026-12-28",
+        f"{VIEW}: DQ-001 en core.fact_shipments, rows_evaluated 9; se espera 10",
+        f"{VIEW}: sobra DQ-099 en core.fact_shipments",
+    ]
 
 
 def test_containers_are_read_without_their_configuration(

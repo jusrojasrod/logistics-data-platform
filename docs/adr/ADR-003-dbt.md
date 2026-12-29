@@ -25,3 +25,4 @@ Usar dbt-core con el adaptador de PostgreSQL. Staging como vistas, core y marts 
 - La cuarentena no se resuelve con tests: requiere modelos explícitos de separación.
 - El equipo debe mantener `schema.yml` actualizado; forma parte de la definición de terminado.
 - Excepción a «marts como tablas»: `marts.mart_governance` es una vista, porque su frescura se compara con la hora de la consulta y una tabla la dejaría fija en la última construcción.
+- Segunda excepción: `marts.mart_data_quality` es una vista, porque la calidad se mide después de construir. Una tabla mostraría siempre la medición anterior.

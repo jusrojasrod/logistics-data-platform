@@ -1,0 +1,37 @@
+slice_name: Reglas que no cumplen o no tienen dato
+description: >-
+  Reglas de la última medición que no cumplen su umbral o no tienen dato, con
+  el valor medido, el umbral vigente y las filas evaluadas.
+certified_by: null
+certification_details: null
+viz_type: table
+params:
+  query_mode: raw
+  all_columns:
+  - rule_id
+  - rule_name
+  - value
+  - threshold
+  - rows_evaluated
+  - result
+  order_by_cols:
+  - '["rule_id", true]'
+  row_limit: 100
+  show_cell_bars: false
+  include_search: false
+  table_timestamp_format: '%Y-%m-%d'
+  column_config:
+    value:
+      d3NumberFormat: ',.4~f'
+    rows_evaluated:
+      d3NumberFormat: ',d'
+  adhoc_filters:
+  - clause: WHERE
+    expressionType: SQL
+    sqlExpression: is_latest_measurement AND result IN ('No cumple', 'Sin dato')
+  extra_form_data: {}
+query_context: null
+cache_timeout: null
+uuid: dca93c40-d603-4dca-9838-7babc8ada9c4
+version: 1.0.0
+dataset_uuid: dd6179b0-2c68-48ee-93c2-aa9c8f3e0222

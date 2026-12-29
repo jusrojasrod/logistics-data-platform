@@ -24,7 +24,6 @@ from html import escape
 from pathlib import Path
 from typing import Any
 
-from scripts.rehearsal.capture import ALLOWED_EMPTY
 from scripts.rehearsal.checks import DAGS, DBT_FAILURES, NO_DATA, TABLES
 from scripts.rehearsal.phase import LIMITS, WORK_DIR, container_peaks, read_phases
 
@@ -223,7 +222,7 @@ def _check_phases(phases: Sequence[Mapping[str, Any]]) -> None:
 
 
 def _read_images(site: Path, captures: Mapping[str, Any], run_id: str) -> dict[str, dict[str, Any]]:
-    """Título, tamaño y gráficos vacíos de cada captura; falla si falta o sobra algo."""
+    """Título y tamaño de cada captura; falla si falta o sobra algo."""
     if not str(captures["run_id"]).startswith(f"rehearsal_{run_id}_") or not captures["chrome"]:
         raise PageError("captures.json no es de este ensayo o no dice la versión de Chrome")
     images = {item["file"]: dict(item) for item in captures["images"]}
@@ -239,8 +238,6 @@ def _read_images(site: Path, captures: Mapping[str, Any], run_id: str) -> dict[s
             raise PageError(f"{name} no es una imagen PNG")
         item["width"] = int.from_bytes(content[16:20], "big")
         item["height"] = int.from_bytes(content[20:24], "big")
-        if set(item["empty_charts"]) - ALLOWED_EMPTY:
-            raise PageError(f"{name} tiene gráficos vacíos no admitidos")
     return images
 
 
@@ -295,15 +292,8 @@ def _captures(images: Mapping[str, Mapping[str, Any]], chrome: str) -> str:
     for name in IMAGES:
         item = images[name]
         title = text(item["title"])
-        note = ""
-        if item["empty_charts"]:
-            note = (
-                '\n<p class="muted">El gráfico «DQ Score (sin datos)» sale vacío a propósito: los '
-                "dashboards todavía no leen el DQ Score. El valor de este ensayo está en "
-                '<a href="#calidad">Calidad de los datos</a>.</p>'
-            )
         figures.append(
-            f"<figure>\n<figcaption><h3>{title}</h3>{note}</figcaption>\n"
+            f"<figure>\n<figcaption><h3>{title}</h3></figcaption>\n"
             f'<a href="{name}"><img src="{name}" width="{item["width"]}" '
             f'height="{item["height"]}" loading="lazy" alt="Captura: {title}"></a>\n</figure>'
         )

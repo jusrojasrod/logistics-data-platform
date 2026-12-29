@@ -113,25 +113,25 @@ La seguridad a nivel de fila se implementa en Superset con filtros por usuario.
 
 ### 6.2 Matriz efectiva por dataset
 
-La política por dominio se aplica sobre los cuatro datasets que publica Superset. El mapeo dominio→dataset es:
+La política por dominio se aplica sobre los cinco datasets que publica Superset. El mapeo dominio→dataset es:
 
 - `Operación` → `mart_operations`; la celda «Solo sus envíos» se aplica sobre `core.fact_shipments` con seguridad a nivel de fila.
 - `Comercial` y `Finanzas` → `mart_commercial`.
-- `Gobierno` → `mart_governance`.
-- `PII` → acceso a datos personales (`Total` → `total`, `Enmascarado` → `masked`, `Lectura auditada` → `audited`, `Sin acceso` → `none`). Ninguno de los cuatro datasets contiene PII.
+- `Gobierno` → `mart_governance` y `mart_data_quality`, que comparten dashboard y lectores.
+- `PII` → acceso a datos personales (`Total` → `total`, `Enmascarado` → `masked`, `Lectura auditada` → `audited`, `Sin acceso` → `none`). Ninguno de los cinco datasets contiene PII.
 
-La política de entrada es la semilla `dbt/seeds/access_matrix.csv` (seis roles × cuatro datasets), cargada en `meta.access_matrix` con `dbt seed`. Ese mapeo ya está cruzado con los dashboards de cada rol en `dashboards/superset/roles.yaml` (un dashboard por dataset), por lo que Operaciones queda sin `mart_commercial`: su rol no tiene el dashboard de rentabilidad comercial. `Admin` lee los cuatro datasets y no figura en `roles.yaml`, porque Superset lo crea fuera de la matriz de dashboards.
+La política de entrada es la semilla `dbt/seeds/access_matrix.csv` (seis roles × cinco datasets), cargada en `meta.access_matrix` con `dbt seed`. Ese mapeo ya está cruzado con los dashboards de cada rol en `dashboards/superset/roles.yaml` (cada dashboard, con sus datasets; «Calidad y gobierno» usa dos), por lo que Operaciones queda sin `mart_commercial`: su rol no tiene el dashboard de rentabilidad comercial. `Admin` lee los cinco datasets y no figura en `roles.yaml`, porque Superset lo crea fuera de la matriz de dashboards.
 
 La tabla siguiente publica `meta.access_matrix`: `read` es lectura del dataset y `none`, sin acceso.
 
-| Rol | mart_operations | mart_commercial | mart_governance | fact_shipments |
-|---|---|---|---|---|
-| Admin | read | read | read | read |
-| Operaciones | read | none | read | none |
-| Comercial | read | read | read | none |
-| Finanzas | read | read | read | none |
-| Gobierno | read | read | read | none |
-| Carrier_Externo | none | none | none | read (RLS `carrier_key = '{{ user_carrier_keys.get(current_username(), '') }}'`) |
+| Rol | mart_operations | mart_commercial | mart_governance | mart_data_quality | fact_shipments |
+|---|---|---|---|---|---|
+| Admin | read | read | read | read | read |
+| Operaciones | read | none | read | read | none |
+| Comercial | read | read | read | read | none |
+| Finanzas | read | read | read | read | none |
+| Gobierno | read | read | read | read | none |
+| Carrier_Externo | none | none | none | none | read (RLS `carrier_key = '{{ user_carrier_keys.get(current_username(), '') }}'`) |
 
 Acceso a PII (`pii_access` en `meta.access_matrix`): Admin `total`; Operaciones, Comercial y Finanzas `masked`; Gobierno `audited`; Carrier_Externo `none`.
 
@@ -140,9 +140,9 @@ La cláusula de `Carrier_Externo` × `fact_shipments` es la de `dashboards/super
 `scripts/check_access_matrix.py` comprueba la coherencia y sale distinto de 0 ante cualquier divergencia:
 
 1. La semilla y `meta.access_matrix` coinciden fila a fila.
-2. Los roles con `read` en cada dataset son los que tienen su dashboard en `roles.yaml`.
+2. Los roles con `read` en cada dataset son los que tienen su dashboard en `roles.yaml`. Si un dashboard usa dos datasets, sus roles necesitan `read` en los dos.
 3. La cláusula de seguridad a nivel de fila coincide con `carrier_external.yaml` y solo aparece en `Carrier_Externo` × `fact_shipments`.
-4. PostgreSQL concede lo mismo que la matriz al usuario de la conexión de Superset, `bi_reader`. Se miden sus privilegios efectivos, incluida la herencia de roles, con `has_table_privilege('bi_reader', …, 'SELECT')` sobre cada relación de `core` y `marts` leída de `pg_catalog`. El script conecta como `etl_writer` en una sesión de solo lectura, sin usar el superusuario. Diverge un dataset con `read` sin `SELECT` efectivo y un `SELECT` efectivo sobre una relación que no es uno de los cuatro datasets.
+4. PostgreSQL concede lo mismo que la matriz al usuario de la conexión de Superset, `bi_reader`. Se miden sus privilegios efectivos, incluida la herencia de roles, con `has_table_privilege('bi_reader', …, 'SELECT')` sobre cada relación de `core` y `marts` leída de `pg_catalog`. El script conecta como `etl_writer` en una sesión de solo lectura, sin usar el superusuario. Diverge un dataset con `read` sin `SELECT` efectivo y un `SELECT` efectivo sobre una relación que no es uno de los cinco datasets.
 5. La tabla de esta sección reproduce `meta.access_matrix`; el documento no se usa como fuente.
 
 Ningún archivo de `dashboards/` se modifica para cuadrar la matriz.

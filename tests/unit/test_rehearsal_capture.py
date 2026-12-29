@@ -8,6 +8,7 @@ import os
 import re
 import sys
 import threading
+import time
 from collections.abc import Iterator
 from contextlib import nullcontext
 from functools import partial
@@ -29,6 +30,7 @@ ENV = {
     "AIRFLOW_ADMIN_PASSWORD": ADMIN_PASSWORD,
 }
 SECRETS = {name: value for name, value in ENV.items() if name.endswith("PASSWORD")}
+HOME = "http://127.0.0.1/inicio/"
 IMAGE = b"\x89PNG\r\n\x1a\nimagen"
 FILES = [
     "operations-overview.png",
@@ -50,6 +52,9 @@ class FakeDriver:
         self.url = ""
         self.fields: dict[str, str] = {}
         self.users: list[str] = []
+        self.sends: list[str] = []
+        self.logged_in = False
+        self.warning = False
         self.heights: list[int] = []
         self.shots: list[str] = []
         self.reads = 0
@@ -58,6 +63,10 @@ class FakeDriver:
         self.secret_pages: tuple[str, ...] = ()
         self.loading_reads = 0
         self.rejected_users: tuple[str, ...] = ()
+        self.warned_users: tuple[str, ...] = ()
+        self.failed_sends: dict[str, int] = {}
+        self.late_users: tuple[str, ...] = ()
+        self.already_in = False
         self.dies_on = ""
         self.refused_sessions: tuple[int, ...] = ()
 
@@ -77,8 +86,6 @@ class FakeDriver:
             {"name": f"Gráfico {number}", "painted": True, "empty": False}
             for number in range(target.charts)
         ]
-        if target.file == "data-quality.png":
-            charts[-1] = {"name": "DQ Score (sin datos)", "painted": True, "empty": True}
         state = {"containers": target.charts, "loading": 0, "alerts": [], "charts": charts}
         self.reads += 1
         if self.reads <= self.loading_reads:
@@ -102,6 +109,10 @@ class FakeDriver:
             return [self.url, "Título", "<html></html>", text, *self.fields.values()]
         if script == capture.PAGE_SIZE:
             return {"needed": 2100, "frame": 87}
+        if script == capture.LOGIN_WARNING:
+            return self.warning
+        if "input[type=password]" in script:
+            return "/login" in self.url
         if "location.pathname" in script:
             return "/login" not in self.url
         return True
@@ -123,13 +134,15 @@ class FakeDriver:
                 if self.attempts in self.refused_sessions:
                     return 500, {"error": "session not created", "message": "sin Chrome"}
                 self.open_sessions += 1
-                self.url = ""
+                self.url, self.logged_in = "", self.already_in
                 return 200, {"sessionId": "s1", "capabilities": {"browserVersion": "146.0.1.2"}}
             case "DELETE ":
                 self.closed_sessions += 1
                 self.fields = {}
             case "POST url":
-                self.url, self.fields = body["url"], {}
+                self.url, self.fields, self.warning = body["url"], {}, False
+                if self.logged_in and "/login" in self.url:
+                    self.url = HOME
             case "POST window/rect":
                 self.heights.append(body["height"])
             case "POST execute/sync":
@@ -143,9 +156,16 @@ class FakeDriver:
             case "POST element/submit/click":
                 user, password = self.fields["username"], self.fields["password"]
                 expected = ADMIN_PASSWORD if user == "admin" else BI_PASSWORD
-                if password == expected and user not in self.rejected_users:
+                self.sends.append(user)
+                self.warning = user in self.warned_users
+                blocked = user in (*self.rejected_users, *self.warned_users)
+                if self.sends.count(user) <= self.failed_sends.get(user, 0):
+                    blocked = True
+                if password == expected and not blocked:
                     self.users.append(user)
-                    self.url, self.fields = "http://127.0.0.1/inicio/", {}
+                    self.logged_in = True
+                    if user not in self.late_users:
+                        self.url, self.fields = HOME, {}
             case "GET screenshot":
                 self.shots.append(self.page() or self.url)
                 return 200, base64.b64encode(IMAGE).decode("ascii")
@@ -199,7 +219,7 @@ def test_expected_charts_are_read_from_the_dashboards() -> None:
         capture.read_dashboard(name) for names in capture.SUPERSET_USERS.values() for name in names
     ]
     assert [(item.file, item.charts) for item in targets] == list(
-        zip(FILES[:4], (5, 8, 6, 1), strict=True)
+        zip(FILES[:4], (5, 8, 7, 1), strict=True)
     )
 
 
@@ -220,13 +240,7 @@ def test_all_pages_are_captured_with_their_users(
     assert (tmp_path / "site" / FILES[0]).read_bytes() == IMAGE
     assert json.loads((tmp_path / "captures.json").read_text(encoding="utf-8")) == result
     assert (result["chrome"], result["run_id"]) == ("146.0.1.2", RUN)
-    assert [item["empty_charts"] for item in result["images"]] == [
-        [],
-        [],
-        ["DQ Score (sin datos)"],
-        [],
-        [],
-    ]
+    assert [set(item) for item in result["images"]] == [{"file", "title"}] * 5
 
 
 @pytest.mark.parametrize(
@@ -262,6 +276,19 @@ def test_unready_dashboard_fails_with_its_reason(
         *(name for name in FILES if name != "commercial-profitability.png"),
     )
     assert fake.open_sessions == fake.closed_sessions == 3
+
+
+def test_an_empty_dq_score_is_not_allowed(driver: tuple[FakeDriver, str], tmp_path: Path) -> None:
+    fake, url = driver
+    total = capture.read_dashboard("data_quality").charts
+    charts = [{"name": f"G{number}", "painted": True, "empty": False} for number in range(total)]
+    charts[-1] = {"name": "DQ Score de la última medición", "painted": True, "empty": True}
+    fake.broken = {"data-quality.png": {"charts": charts}}
+
+    with pytest.raises(CaptureError, match="gráficos vacíos: DQ Score de la última medición"):
+        _capture(url, tmp_path)
+
+    assert not (tmp_path / "captures.json").exists()
 
 
 def _diagnostics(*names: str) -> list[str]:
@@ -364,6 +391,155 @@ def test_failed_login_only_skips_the_pages_of_that_user(
     assert _files(tmp_path) == _diagnostics(*FILES[3:])
     assert BI_PASSWORD not in str(error.value) + "".join(capsys.readouterr())
     assert fake.open_sessions == fake.closed_sessions == 3
+
+
+def _output(capsys: pytest.CaptureFixture[str]) -> str:
+    """Todo el registro, tras comprobar que no lleva ninguna contraseña."""
+    text = "".join(capsys.readouterr())
+    assert not [name for name, value in SECRETS.items() if value in text]
+    return text
+
+
+def test_login_succeeds_at_the_first_attempt(
+    driver: tuple[FakeDriver, str], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake, url = driver
+    _capture(url, tmp_path)
+    assert fake.sends == ["bi_governance", "bi_carrier_alpha", "admin"]
+    assert "intento" not in _output(capsys)
+
+
+def test_login_succeeds_at_the_second_attempt(
+    driver: tuple[FakeDriver, str], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake, url = driver
+    fake.failed_sends = {"bi_governance": 1}
+
+    assert len(_capture(url, tmp_path)["images"]) == 5
+
+    assert fake.sends == ["bi_governance"] * 2 + ["bi_carrier_alpha", "admin"]
+    lines = [line for line in _output(capsys).splitlines() if "intento" in line]
+    assert sorted(lines) == [
+        "capture: acceso de bi_governance, intento 1 de 2: "
+        "tiempo agotado: acceso de bi_governance",
+        "capture: acceso de bi_governance, intento 2 de 2: correcto",
+    ]
+
+
+def test_login_fails_after_two_attempts(
+    driver: tuple[FakeDriver, str], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake, url = driver
+    fake.rejected_users = ("bi_governance",)
+
+    with pytest.raises(CaptureError, match="fallos: 1") as error:
+        _capture(url, tmp_path)
+
+    skipped = "sin probar: operations-overview, commercial-profitability, data-quality"
+    assert str(error.value).endswith(skipped)
+    assert fake.sends == ["bi_governance"] * 2 + ["bi_carrier_alpha", "admin"]
+    text = _output(capsys)
+    assert "intento 1 de 2: tiempo agotado" in text
+    assert "intento 2 de 2: tiempo agotado" in text
+    assert "correcto" not in text
+
+
+@pytest.mark.parametrize("user", ["bi_governance", "admin"], ids=["superset", "airflow"])
+def test_wrong_credentials_are_not_retried(
+    driver: tuple[FakeDriver, str],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    user: str,
+) -> None:
+    fake, url = driver
+    fake.warned_users = (user,)
+
+    with pytest.raises(CaptureError, match=f"credenciales rechazadas en el acceso de {user}"):
+        _capture(url, tmp_path)
+
+    assert fake.sends == ["bi_governance", "bi_carrier_alpha", "admin"]
+    text = _output(capsys)
+    assert f"acceso de {user}, intento 1 de 2: credenciales rechazadas" in text
+    assert "intento 2" not in text
+
+
+@pytest.mark.parametrize("sends", [0, 1], ids=["ya-dentro", "tarde"])
+def test_late_login_counts_only_at_the_second_attempt(
+    driver: tuple[FakeDriver, str], capsys: pytest.CaptureFixture[str], sends: int
+) -> None:
+    fake, url = driver
+    fake.already_in = sends == 0
+    fake.late_users = ("bi_governance",)
+
+    with capture.Browser(url) as browser:
+        capture.login(
+            browser,
+            f"{capture.SUPERSET_URL}/login/",
+            "bi_governance",
+            BI_PASSWORD,
+            seconds=0.2,
+            poll=0.001,
+        )
+
+    # El primer intento agota su plazo; el segundo encuentra la sesión y no envía nada.
+    assert len(fake.sends) == sends
+    text = _output(capsys)
+    assert "intento 1 de 2: tiempo agotado" in text
+    assert "intento 2 de 2: correcto" in text
+
+
+@pytest.mark.parametrize(("limit", "seconds"), [(0.05, 60.0), (60.0, 0.05)])
+def test_login_uses_the_shorter_deadline(
+    driver: tuple[FakeDriver, str],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    limit: float,
+    seconds: float,
+) -> None:
+    fake, url = driver
+    fake.rejected_users = ("admin",)
+    monkeypatch.setattr(capture, "LOGIN_SECONDS", limit)
+    start = time.monotonic()
+
+    with capture.Browser(url) as browser, pytest.raises(CaptureError, match="tiempo agotado"):
+        capture.login(browser, "/login", "admin", ADMIN_PASSWORD, seconds=seconds, poll=0.001)
+
+    assert time.monotonic() - start < 10
+    assert fake.sends == ["admin"] * 2
+    _output(capsys)
+
+
+def test_login_hides_the_password_in_a_driver_error(
+    driver: tuple[FakeDriver, str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    fake, url = driver
+    original = fake.answer
+
+    def answer(method: str, path: str, body: dict[str, Any]) -> tuple[int, Any]:
+        if path.endswith("element/password/value"):
+            message = f"no se puede escribir {body['text']}"
+            return 400, {"error": "element not interactable", "message": message}
+        return original(method, path, body)
+
+    monkeypatch.setattr(fake, "answer", answer)
+    with pytest.raises(CaptureError) as error:
+        _capture(url, tmp_path)
+
+    text = _output(capsys) + str(error.value)
+    assert text.count("intento 2 de 2: POST value: element not interactable") == 3
+    assert "no se puede escribir ***" in text
+    assert not [name for name, value in SECRETS.items() if value in text]
+
+
+def test_fake_browser_answers_the_warning_script(driver: tuple[FakeDriver, str]) -> None:
+    fake, url = driver
+    with capture.Browser(url) as browser:
+        assert browser.run(capture.LOGIN_WARNING) is False
+        fake.warning = True
+        assert browser.run(capture.LOGIN_WARNING) is True
 
 
 def test_lost_session_skips_the_rest_of_that_user(

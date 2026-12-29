@@ -230,10 +230,82 @@ def test_drift_is_a_table_by_day_and_dataset() -> None:
     assert _orders(text) == [["day", False], ["dataset_name", True]]
 
 
+def _sql_filters(text: str) -> list[str]:
+    return re.findall(r"^    expressionType: SQL\n    sqlExpression: (.+)$", text, re.M)
+
+
+def test_dq_score_shows_value_day_and_rows() -> None:
+    text = _chart("dq_score_latest")
+    assert text.startswith("slice_name: DQ Score de la última medición\n")
+    assert re.search(r"^viz_type: table$", text, re.M)
+    assert _param(text, "query_mode") == "raw"
+    assert _list(text, "all_columns") == ["measured_on", "value", "rows_evaluated"]
+    assert _sql_filters(text) == ["is_latest_measurement AND rule_id = 'scorecard'"]
+    assert text.count("- clause:") == 1
+    # Solo el día: la columna es una fecha y no tiene hora.
+    assert _param(text, "table_timestamp_format") == "%Y-%m-%d"
+    # Si el límite fuera igual a las filas, Superset avisaría de que puede haber más.
+    assert int(_param(text, "row_limit") or 0) > 1
+
+
+def test_unmet_rules_show_threshold_and_result() -> None:
+    text = _chart("dq_rules_unmet")
+    assert re.search(r"^viz_type: table$", text, re.M)
+    assert _param(text, "query_mode") == "raw"
+    assert _list(text, "all_columns") == [
+        "rule_id",
+        "rule_name",
+        "value",
+        "threshold",
+        "rows_evaluated",
+        "result",
+    ]
+    assert _sql_filters(text) == ["is_latest_measurement AND result IN ('No cumple', 'Sin dato')"]
+    assert text.count("- clause:") == 1
+    assert _orders(text) == [["rule_id", True]]
+    assert _param(text, "row_limit") == "100"
+
+
+def test_dq_values_keep_four_decimals() -> None:
+    # Con uno, 99.9981 se vería como 100 aunque la regla no cumpla.
+    for name in ("dq_score_latest", "dq_rules_unmet"):
+        assert "    value:\n      d3NumberFormat: ',.4~f'\n" in _chart(name), name
+
+
+def test_dq_dataset_is_not_cached() -> None:
+    source = (SUPERSET / "datasets" / "mart_data_quality.yaml").read_text(encoding="utf-8")
+    assert re.search(r"^cache_timeout: -1$", source, re.M)
+    # Superset mira primero el gráfico: con un valor propio, el del dataset no contaría.
+    for name in ("dq_score_latest", "dq_rules_unmet"):
+        assert re.search(r"^cache_timeout: null$", _chart(name), re.M), name
+
+
+def test_dq_note_explains_the_score() -> None:
+    text = (SUPERSET / "dashboards" / "data_quality.yaml").read_text(encoding="utf-8")
+    note = re.search(r"^      code: >-\n((?:        .*\n)+)", text, re.M)
+    assert note
+    words = " ".join(note[1].split())
+    for part in (
+        "sintéticos",
+        "no es un logro ni una mejora",
+        "UTC",
+        "Tasa de rechazo: por medir",
+    ):
+        assert part in words
+    rows = re.search(r"^  GRID_ID:\n    children:\n((?:    - .*\n)+)", text, re.M)
+    assert rows and re.findall(r"- (\S+)", rows[1])[-3:] == [
+        "ROW-quality",
+        "ROW-dq-notes",
+        "ROW-dq-rules",
+    ]
+
+
 def test_table_columns_exist_in_their_dataset() -> None:
     for name, dataset in (
         ("my_shipments", "fact_shipments"),
         ("pipeline_drift", "mart_governance"),
+        ("dq_score_latest", "mart_data_quality"),
+        ("dq_rules_unmet", "mart_data_quality"),
     ):
         text = _chart(name)
         source = (SUPERSET / "datasets" / f"{dataset}.yaml").read_text(encoding="utf-8")
@@ -252,3 +324,17 @@ def test_carrier_filter_column_stays_in_the_dataset() -> None:
     rule = (SUPERSET / "rls" / "carrier_external.yaml").read_text(encoding="utf-8")
     assert "group_key: carrier_key\n" in rule
     assert "- column_name: carrier_key\n" in source
+
+
+def test_commercial_note_has_no_empty_space() -> None:
+    text = (SUPERSET / "dashboards" / "commercial_profitability.yaml").read_text(encoding="utf-8")
+    note = re.search(r"^  MARKDOWN-notes:\n((?:    .*\n)+)", text, re.M)
+    assert note
+    # Cabe en dos líneas; con más alto queda un hueco debajo.
+    assert re.findall(r"^      height: (\d+)$", note[1], re.M) == ["12"]
+
+
+def test_drift_is_named_as_daily() -> None:
+    source = (SUPERSET / "datasets" / "mart_governance.yaml").read_text(encoding="utf-8")
+    # El mart suma las ejecuciones de cada día: no es un acumulado entre días.
+    assert "- column_name: drift_count_total\n  verbose_name: Drift del día\n" in source

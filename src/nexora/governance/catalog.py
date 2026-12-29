@@ -1,15 +1,15 @@
 """Catalog of the published tables (``core`` and ``marts``) and their columns.
 
-The catalog has one row per gold table (21 of ``core`` + 3 of ``marts`` = 24)
+The catalog has one row per gold table (21 of ``core`` + 4 of ``marts`` = 25)
 in ``meta.catalog_tables`` and one row per column in ``meta.catalog_columns``:
-the 383 columns of ``core``/``marts`` plus the four PII columns of
-``raw.contacts`` (``is_gold = false``), 387 in total.
+the 395 columns of ``core``/``marts`` plus the four PII columns of
+``raw.contacts`` (``is_gold = false``), 399 in total.
 
 Sources, without invented values:
 
 * Tables and columns: ``information_schema`` (:func:`fetch_gold_tables`,
-  :func:`fetch_columns`). ``marts.mart_governance`` is a view and counts as a
-  published table.
+  :func:`fetch_columns`). ``marts.mart_governance`` and
+  ``marts.mart_data_quality`` are views and count as published tables.
 * Descriptions: the dbt manifest (``schema.yml``). A table or column without a
   description keeps ``NULL`` and does not count as documented. The four PII
   columns of ``raw.contacts`` have no dbt source; their description is the
@@ -110,7 +110,7 @@ RETENTION_BY_LAYER: dict[str, str] = {
 # Tier T2 of docs/06 §2: < 26 h.
 FRESHNESS_SLO_MINUTES: int = 26 * 60
 
-# Declared grain of the 24 published tables (docs/03_data_dictionary.md:
+# Declared grain of the 25 published tables (docs/03_data_dictionary.md:
 # core in §9, §12.7 and §13 to §15; marts in §10).
 GRAINS: dict[tuple[str, str], str] = {
     ("core", "bridge_shipment_trip"): (
@@ -147,6 +147,9 @@ GRAINS: dict[tuple[str, str], str] = {
     ("marts", "mart_commercial"): (
         "Una combinación observada de month × customer_key × route_key × currency_code"
     ),
+    ("marts", "mart_data_quality"): (
+        "Una medición de una regla en un dataset (run_id, rule_id, dataset_name)"
+    ),
     ("marts", "mart_governance"): "Una combinación observada de dataset_name × day",
     ("marts", "mart_operations"): (
         "Una combinación observada de pickup_date × customer_key × route_key"
@@ -161,6 +164,7 @@ TABLE_DOMAINS: dict[tuple[str, str], str] = {
     ("core", "fact_carrier_settlements"): DOMAIN_FINANCE,
     ("core", "fact_shipment_costs"): DOMAIN_FINANCE,
     ("marts", "mart_commercial"): DOMAIN_FINANCE,
+    ("marts", "mart_data_quality"): DOMAIN_GOVERNANCE,
     ("marts", "mart_governance"): DOMAIN_GOVERNANCE,
     # raw.contacts holds the customer contacts, like core.dim_customer.
     (RAW_PII_SCHEMA, RAW_PII_TABLE): DOMAIN_OPERATIONS,

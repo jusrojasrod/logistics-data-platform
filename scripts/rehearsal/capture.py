@@ -4,9 +4,12 @@ Uso, solo en GitHub Actions:
     python -m scripts.rehearsal.capture
 
 Maneja ChromeDriver por HTTP. En Superset entra con usuarios de BI de prueba. Una página
-se captura cuando tiene todos sus gráficos, ninguno está cargando ni en error y ninguno
-está vacío, salvo los de ``ALLOWED_EMPTY``. Un gráfico con ejes pero sin puntos no se
-detecta desde fuera, así que las imágenes las revisa una persona.
+se captura cuando tiene todos sus gráficos y ninguno está cargando, en error ni vacío. Un
+gráfico con ejes pero sin puntos no se detecta desde fuera, así que las imágenes las revisa
+una persona.
+
+El acceso se intenta dos veces como máximo por usuario, y cada fallo queda en el registro. Si
+la página avisa de credenciales incorrectas, no se repite.
 
 Antes de cada captura se buscan los secretos del ``.env`` en la página y en sus campos: el
 texto de una imagen no se puede buscar después. Si aparece alguno, no se captura.
@@ -47,8 +50,6 @@ SUPERSET_USERS: dict[str, tuple[str, ...]] = {
     "bi_governance": ("operations_overview", "commercial_profitability", "data_quality"),
     "bi_carrier_alpha": ("my_operations",),
 }
-# El gráfico está vacío por diseño en el dashboard.
-ALLOWED_EMPTY = frozenset({"DQ Score (sin datos)"})
 AIRFLOW_DAG = "dag_build_marts"
 AIRFLOW_FILE = "airflow-build-marts.png"
 
@@ -56,6 +57,9 @@ WINDOW = (1600, 1000)
 MAX_HEIGHT = 8000
 READY_SECONDS = 150.0
 POLL_SECONDS = 2.0
+LOGIN_ATTEMPTS = 2
+# Plazo de cada intento de acceso completo, no de cada espera.
+LOGIN_SECONDS = 60.0
 HTTP_SECONDS = 120.0
 ELEMENT_KEY = "element-6066-11e4-a52e-4f735466cecf"
 CHROME_ARGS: tuple[str, ...] = (
@@ -96,6 +100,22 @@ return {
   alerts: all('[data-testid=error-alert]').map((n) => n.textContent.trim().slice(0, 200)),
 };
 """
+LOGGED_IN = "return !location.pathname.includes('/login');"
+# Superset guarda el aviso en los datos de la página, que siguen ahí cuando el mensaje visible
+# desaparece; Airflow lo escribe en el formulario. Solo devuelve sí o no.
+LOGIN_WARNING = """
+const texts = [document.body ? document.body.innerText : ''];
+const app = document.querySelector('#app[data-bootstrap]');
+if (app) {
+  try {
+    const common = JSON.parse(app.dataset.bootstrap).common || {};
+    texts.push(JSON.stringify(common.flash_messages || []));
+  } catch (error) {
+    // Sin datos legibles queda el texto visible.
+  }
+}
+return /invalid (login|credentials)/i.test(texts.join(' '));
+"""
 PAGE_CONTENT = """
 return [location.href, document.title, document.documentElement.outerHTML,
   document.body ? document.body.innerText : '',
@@ -115,6 +135,10 @@ class CaptureError(RuntimeError):
 
 class SecretVisibleError(CaptureError):
     """La página contiene un secreto: no se captura, tampoco como diagnóstico."""
+
+
+class LoginRejectedError(CaptureError):
+    """La página avisa de credenciales incorrectas: repetir no serviría."""
 
 
 class DriverError(CaptureError):
@@ -274,36 +298,76 @@ def wait_until(
         time.sleep(poll)
 
 
+def _attempt_login(
+    browser: Browser,
+    url: str,
+    user: str,
+    password: str,
+    *,
+    seconds: float,
+    poll: float,
+    retry: bool,
+) -> None:
+    """Un intento de acceso, con un solo plazo para todas sus esperas."""
+    deadline = time.monotonic() + seconds
+
+    def wait(probe: Callable[[], bool], what: str) -> None:
+        wait_until(probe, what, seconds=deadline - time.monotonic(), poll=poll)
+
+    def late() -> bool:
+        # El acceso del intento anterior pudo completarse después de su plazo.
+        return retry and browser.run(LOGGED_IN)
+
+    def accepted() -> bool:
+        if browser.run(LOGGED_IN):
+            return True
+        if browser.run(LOGIN_WARNING):
+            raise LoginRejectedError(f"credenciales rechazadas en el acceso de {user}")
+        return False
+
+    submit = "button[type=submit]"
+    form = (
+        "return document.querySelector('input[type=password]') !== null "
+        f"&& document.querySelector('{submit}') !== null;"
+    )
+    browser.open(url)
+    wait(lambda: late() or browser.run(form), "formulario de acceso")
+    if late():
+        return
+    browser.type("input[name=username], input#username", user)
+    browser.type("input[type=password]", password)
+    wait(
+        lambda: browser.run(f"return document.querySelector('{submit}:not([disabled])') !== null;"),
+        "botón de acceso",
+    )
+    browser.click(submit)
+    wait(accepted, f"acceso de {user}")
+
+
 def login(
     browser: Browser, url: str, user: str, password: str, *, seconds: float, poll: float
 ) -> None:
-    """Rellena el formulario de acceso y espera a salir de él."""
-    submit = "button[type=submit]"
-    browser.open(url)
-    wait_until(
-        lambda: browser.run(
-            "return document.querySelector('input[type=password]') !== null "
-            f"&& document.querySelector('{submit}') !== null;"
-        ),
-        "formulario de acceso",
-        seconds=seconds,
-        poll=poll,
-    )
-    browser.type("input[name=username], input#username", user)
-    browser.type("input[type=password]", password)
-    wait_until(
-        lambda: browser.run(f"return document.querySelector('{submit}:not([disabled])') !== null;"),
-        "botón de acceso",
-        seconds=seconds,
-        poll=poll,
-    )
-    browser.click(submit)
-    wait_until(
-        lambda: browser.run("return !location.pathname.includes('/login');"),
-        f"acceso de {user}",
-        seconds=seconds,
-        poll=poll,
-    )
+    """Entra con el formulario de acceso; si falla, lo recarga y prueba una vez más.
+
+    No repite si la página avisa de credenciales incorrectas. Cada intento fallido queda en
+    el registro, y ningún mensaje lleva la contraseña.
+    """
+    limit = min(seconds, LOGIN_SECONDS)
+    for attempt in range(1, LOGIN_ATTEMPTS + 1):
+        label = f"capture: acceso de {user}, intento {attempt} de {LOGIN_ATTEMPTS}"
+        try:
+            _attempt_login(
+                browser, url, user, password, seconds=limit, poll=poll, retry=attempt > 1
+            )
+        except CaptureError as error:
+            message = redact(str(error), (password,))
+            print(f"{label}: {message}", file=sys.stderr, flush=True)
+            if isinstance(error, LoginRejectedError) or attempt == LOGIN_ATTEMPTS:
+                raise type(error)(message) from None
+        else:
+            if attempt > 1:
+                print(f"{label}: correcto", flush=True)
+            return
 
 
 # --- Estado de la página --------------------------------------------------------------
@@ -335,13 +399,11 @@ def airflow_pending(state: Mapping[str, Any], run_id: str) -> str:
     return "" if state["tasks"] else "no aparecen las tareas"
 
 
-def empty_charts(state: Mapping[str, Any]) -> list[str]:
-    """Gráficos sin datos; falla si alguno no está entre los admitidos."""
+def check_no_empty(state: Mapping[str, Any]) -> None:
+    """Falla si algún gráfico está vacío."""
     empty = [chart["name"] for chart in state["charts"] if chart["empty"]]
-    unexpected = [name for name in empty if name not in ALLOWED_EMPTY]
-    if unexpected:
-        raise CaptureError(f"gráficos vacíos: {', '.join(unexpected)}")
-    return empty
+    if empty:
+        raise CaptureError(f"gráficos vacíos: {', '.join(empty)}")
 
 
 def wait_ready(browser: Browser, target: Target, *, seconds: float, poll: float) -> dict[str, Any]:
@@ -384,13 +446,13 @@ def safe_screenshot(browser: Browser, secrets: Mapping[str, str]) -> bytes:
 
 def capture_target(
     browser: Browser, target: Target, secrets: Mapping[str, str], *, seconds: float, poll: float
-) -> tuple[bytes, list[str]]:
-    """Imagen de una página lista y nombres de sus gráficos vacíos admitidos."""
+) -> bytes:
+    """Imagen de una página lista, sin gráficos vacíos."""
     browser.resize(WINDOW[1])
     browser.open(target.url)
     if target.run_id:
         wait_ready(browser, target, seconds=seconds, poll=poll)
-        return safe_screenshot(browser, secrets), []
+        return safe_screenshot(browser, secrets)
     # Los gráficos fuera de la vista no se cargan: la ventana tiene que abarcarlos todos.
     wait_until(
         lambda: len(browser.run(DASHBOARD_STATE)["charts"]) == target.charts,
@@ -403,8 +465,8 @@ def capture_target(
     if height > MAX_HEIGHT:
         raise CaptureError(f"la página mide {height} px; el máximo es {MAX_HEIGHT}")
     browser.resize(height)
-    state = wait_ready(browser, target, seconds=seconds, poll=poll)
-    return safe_screenshot(browser, secrets), empty_charts(state)
+    check_no_empty(wait_ready(browser, target, seconds=seconds, poll=poll))
+    return safe_screenshot(browser, secrets)
 
 
 class Progress:
@@ -414,13 +476,13 @@ class Progress:
     """
 
     def __init__(self, folder: Path, secrets: Mapping[str, str]) -> None:
-        self.taken: list[tuple[Target, bytes, list[str]]] = []
+        self.taken: list[tuple[Target, bytes]] = []
         self.failures: list[str] = []
         self._folder = folder
         self._secrets = secrets
 
-    def add(self, target: Target, image: bytes, empty: list[str]) -> None:
-        self.taken.append((target, image, empty))
+    def add(self, target: Target, image: bytes) -> None:
+        self.taken.append((target, image))
         print(f"capture: {target.file}", flush=True)
         if self.failures:
             self._save(target.file, image)
@@ -430,7 +492,7 @@ class Progress:
         message = redact(f"{step}: {error}", self._secrets.values())
         print(f"capture: {message}", file=sys.stderr, flush=True)
         if not self.failures:
-            for target, image, _ in self.taken:
+            for target, image in self.taken:
                 self._save(target.file, image)
         self.failures.append(message)
         if browser is None:
@@ -457,7 +519,7 @@ def capture_session(
         return
     for position, target in enumerate(access.targets, start=1):
         try:
-            progress.add(target, *capture_target(browser, target, secrets, **wait))
+            progress.add(target, capture_target(browser, target, secrets, **wait))
         except CaptureError as error:
             progress.fail(Path(target.file).stem, error, browser)
             pending = access.targets[position:]
@@ -528,15 +590,12 @@ def capture_all(
         raise CaptureError(f"fallos: {len(progress.failures)}\n" + "\n".join(progress.failures))
 
     site.mkdir(parents=True, exist_ok=True)
-    for target, image, _ in progress.taken:
+    for target, image in progress.taken:
         (site / target.file).write_bytes(image)
     result = {
         "run_id": run_id,
         "chrome": version,
-        "images": [
-            {"file": target.file, "title": target.title, "empty_charts": empty}
-            for target, _, empty in progress.taken
-        ],
+        "images": [{"file": target.file, "title": target.title} for target, _ in progress.taken],
     }
     record.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return result

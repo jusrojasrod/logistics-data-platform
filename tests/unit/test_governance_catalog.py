@@ -1,7 +1,7 @@
 """Pruebas del catálogo de gobierno y del DDL de las tablas derivadas de ``meta``.
 
 Sin base de datos: las columnas de ``information_schema`` se simulan con una
-instantánea de las 24 tablas de ``core``/``marts`` (383 columnas) y las de
+instantánea de las 25 tablas de ``core``/``marts`` (395 columnas) y las de
 ``raw.contacts``; el manifiesto se simula con las descripciones mínimas.
 """
 
@@ -110,6 +110,10 @@ GOLD_COLUMNS: dict[tuple[str, str], str] = {
     ): "month customer_key route_key currency_code shipment_count closed_shipments otif_shipments on_time_shipments in_full_shipments invoice_line_count billed_revenue_amount invoice_tariff_amount invoice_tax_amount invoice_tariff_positive_amount invoice_variance_abs_amount settlement_line_count settlement_payable_amount settlement_deduction_amount settlement_fuel_surcharge_amount carrier_cost_amount shipment_cost_line_count own_fleet_cost_amount",
     (
         "marts",
+        "mart_data_quality",
+    ): "run_id rule_id dataset_name measured_on measured_at component value threshold rows_evaluated rule_name result is_latest_measurement",
+    (
+        "marts",
         "mart_governance",
     ): "dataset_name day source_system tier description description_present freshness_slo_minutes dataset_updated_at first_run_started_at last_run_finished_at runs_total runs_ok runs_failed runs_blocked runs_with_error pages_total documents_total drift_count_total",
     (
@@ -161,25 +165,25 @@ def built() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     return catalog.build_catalog(list(GOLD_COLUMNS), information_schema_columns(), documented())
 
 
-def test_snapshot_has_24_tables_and_383_columns() -> None:
-    assert len(GOLD_COLUMNS) == 24
-    assert sum(len(names.split()) for names in GOLD_COLUMNS.values()) == 383
+def test_snapshot_has_25_tables_and_395_columns() -> None:
+    assert len(GOLD_COLUMNS) == 25
+    assert sum(len(names.split()) for names in GOLD_COLUMNS.values()) == 395
     assert {s for s, _ in GOLD_COLUMNS} == {"core", "marts"}
     assert sum(1 for s, _ in GOLD_COLUMNS if s == "core") == 21
 
 
-def test_grain_map_covers_the_24_gold_tables_with_non_empty_grain() -> None:
+def test_grain_map_covers_the_25_gold_tables_with_non_empty_grain() -> None:
     assert set(catalog.GRAINS) == set(GOLD_COLUMNS)
     assert all(grain.strip() for grain in catalog.GRAINS.values())
 
 
-def test_catalog_has_24_tables_and_387_columns(built) -> None:
+def test_catalog_has_25_tables_and_399_columns(built) -> None:
     tables, columns = built
-    assert len(tables) == 24
-    assert len(columns) == 387
+    assert len(tables) == 25
+    assert len(columns) == 399
     gold = [row for row in columns if row["is_gold"]]
     raw = [row for row in columns if not row["is_gold"]]
-    assert len(gold) == 383
+    assert len(gold) == 395
     assert len(raw) == 4
     assert {(row["table_schema"], row["table_name"]) for row in raw} == {("raw", "contacts")}
     assert all(row["grain"].strip() for row in tables)
@@ -189,8 +193,8 @@ def test_catalog_ignores_non_pii_raw_columns() -> None:
     tables, columns = catalog.build_catalog(
         list(GOLD_COLUMNS), information_schema_columns(include_all_raw=True), documented()
     )
-    assert len(tables) == 24
-    assert len(columns) == 387
+    assert len(tables) == 25
+    assert len(columns) == 399
 
 
 def test_exactly_eight_pii_fields_restricted(built) -> None:
@@ -248,6 +252,7 @@ def test_owners_retention_and_domains(built) -> None:
     assert by_table[("core", "fact_invoices")]["owner_role"] == "Data Owner de Finanzas"
     assert by_table[("core", "fact_shipments")]["owner_role"] == "Data Owner de Operaciones"
     assert by_table[("marts", "mart_governance")]["domain"] == "Gobierno"
+    assert by_table[("marts", "mart_data_quality")]["domain"] == "Gobierno"
     assert {r["retention"] for r in tables if r["table_schema"] == "core"} == {"24 meses"}
     assert {r["retention"] for r in tables if r["table_schema"] == "marts"} == {"Indefinida"}
     assert {r["layer"] for r in columns} == {"core", "marts", "raw"}
@@ -321,11 +326,9 @@ class SqliteConnection:
 
 
 def test_published_views_are_cataloged_and_other_relations_are_not() -> None:
-    """``mart_governance`` es una vista y el catálogo conserva las 24 tablas publicadas."""
-    published = [
-        (*key, "VIEW" if key == ("marts", "mart_governance") else "BASE TABLE")
-        for key in GOLD_COLUMNS
-    ]
+    """Las dos vistas de gobierno cuentan entre las 25 tablas publicadas."""
+    views = {("marts", "mart_data_quality"), ("marts", "mart_governance")}
+    published = [(*key, "VIEW" if key in views else "BASE TABLE") for key in GOLD_COLUMNS]
     others = [
         ("stg", "stg_tms__shipments", "VIEW"),
         ("raw", "contacts", "BASE TABLE"),
@@ -335,8 +338,8 @@ def test_published_views_are_cataloged_and_other_relations_are_not() -> None:
     found = catalog.fetch_gold_tables(SqliteConnection(others + published[::-1]))
 
     assert found == sorted(GOLD_COLUMNS)
-    assert ("marts", "mart_governance") in found
-    assert len(found) == 24
+    assert views <= set(found)
+    assert len(found) == 25
 
 
 @pytest.mark.skipif(not MANIFEST.exists(), reason="sin dbt/target/manifest.json (make dbt-parse)")
@@ -474,13 +477,13 @@ class FakeConn:
 def test_replace_rows_deletes_then_inserts_in_one_transaction(built) -> None:
     tables, _ = built
     conn = FakeConn()
-    assert schema.replace_rows(conn, schema.CATALOG_TABLES, tables) == 24
+    assert schema.replace_rows(conn, schema.CATALOG_TABLES, tables) == 25
     kinds = [entry[0] for entry in conn.log]
     assert kinds == ["begin", "execute", "executemany", "end"]
     assert conn.log[1][1] == 'delete from "meta"."catalog_tables"'
     statement, params = conn.log[2][1]
     assert statement.startswith('insert into "meta"."catalog_tables" ("table_schema"')
-    assert len(params) == 24
+    assert len(params) == 25
     assert len(params[0]) == len(schema.CATALOG_TABLES.columns)
 
 

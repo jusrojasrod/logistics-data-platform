@@ -7,15 +7,15 @@ Uso:
 
 Fuentes:
 
-- Política de entrada: la semilla ``dbt/seeds/access_matrix.csv`` (24 filas
+- Política de entrada: la semilla ``dbt/seeds/access_matrix.csv`` (30 filas
   rol × dataset) y su carga en ``meta.access_matrix``; ambas deben coincidir
   fila a fila.
 - Superset: ``dashboards/superset/roles.yaml`` (roles gestionados y
-  ``dashboard_roles``, un dashboard por dataset) y la cláusula RLS de
+  ``dashboard_roles``, con los datasets de cada dashboard) y la cláusula RLS de
   ``dashboards/superset/rls/carrier_external.yaml``. Los dos archivos se
   parsean con la biblioteca estándar (sin PyYAML) y no se modifican. ``Admin``
   queda exento de ``roles.yaml``: Superset lo crea fuera de la matriz de
-  dashboards, y la matriz le exige lectura en los cuatro datasets.
+  dashboards, y la matriz le exige lectura en los cinco datasets.
 - PostgreSQL: el privilegio ``SELECT`` efectivo de ``bi_reader`` (el usuario
   de la conexión de Superset) sobre cada relación de ``core`` y ``marts``,
   recorridas desde ``pg_class`` unido a ``pg_namespace`` (``relkind`` en
@@ -85,23 +85,30 @@ COLUMNS = (
     "source_policy",
 )
 ROLES = ("Admin", "Operaciones", "Comercial", "Finanzas", "Gobierno", "Carrier_Externo")
-DATASETS = ("mart_operations", "mart_commercial", "mart_governance", "fact_shipments")
+DATASETS = (
+    "mart_operations",
+    "mart_commercial",
+    "mart_governance",
+    "mart_data_quality",
+    "fact_shipments",
+)
 # Esquema de cada dataset: las únicas relaciones de core/marts que puede leer bi_reader.
 DATASET_SCHEMA = {
     "mart_operations": "marts",
     "mart_commercial": "marts",
     "mart_governance": "marts",
+    "mart_data_quality": "marts",
     "fact_shipments": "core",
 }
 PERMISSIONS = ("read", "none")
 PII_ACCESS = ("total", "masked", "audited", "none")
 
-# Un dashboard de `roles.yaml` por dataset de la matriz (`docs/05` §6).
+# Datasets de la matriz que usa cada dashboard de `roles.yaml` (`docs/05` §6).
 DASHBOARD_DATASET = {
-    "operations-overview": "mart_operations",
-    "commercial-profitability": "mart_commercial",
-    "data-quality": "mart_governance",
-    "my-operations": "fact_shipments",
+    "operations-overview": ("mart_operations",),
+    "commercial-profitability": ("mart_commercial",),
+    "data-quality": ("mart_governance", "mart_data_quality"),
+    "my-operations": ("fact_shipments",),
 }
 
 META_QUERY = (
@@ -540,7 +547,7 @@ def parse_docs(text: str) -> DocsTable | None:
 
 
 def check_matrix(rows: Sequence[Row], source: str) -> list[str]:
-    """Shape of the matrix: six roles × four datasets, allowed values."""
+    """Shape of the matrix: six roles × five datasets, allowed values."""
     problems: list[str] = []
     keys = [(row["role_name"], row["dataset_name"]) for row in rows]
     expected = {(role, dataset) for role in ROLES for dataset in DATASETS}
@@ -610,20 +617,21 @@ def check_roles(rows: Sequence[Row], roles_config: dict[str, Any], source: str) 
         return [*problems, "roles.yaml: 'dashboard_roles' no es un mapa"]
     for slug in sorted(set(dashboards) - set(DASHBOARD_DATASET)):
         problems.append(f"roles.yaml: dashboard {slug} sin dataset en la matriz")
-    for slug, dataset in DASHBOARD_DATASET.items():
+    for slug, datasets in DASHBOARD_DATASET.items():
         if slug not in dashboards:
-            problems.append(f"roles.yaml: falta el dashboard {slug} ({dataset})")
+            problems.append(f"roles.yaml: falta el dashboard {slug} ({', '.join(datasets)})")
             continue
         assigned = set(dashboards[slug] or [])
-        readers = _readers(rows, dataset) - {ADMIN_ROLE}
-        for role in sorted(readers - assigned):
-            problems.append(
-                f"{source}: {role} × {dataset} = read, pero roles.yaml no le asigna {slug}"
-            )
-        for role in sorted(assigned - readers):
-            problems.append(
-                f"{source}: {role} × {dataset} = none, pero roles.yaml le asigna {slug}"
-            )
+        for dataset in datasets:
+            readers = _readers(rows, dataset) - {ADMIN_ROLE}
+            for role in sorted(readers - assigned):
+                problems.append(
+                    f"{source}: {role} × {dataset} = read, pero roles.yaml no le asigna {slug}"
+                )
+            for role in sorted(assigned - readers):
+                problems.append(
+                    f"{source}: {role} × {dataset} = none, pero roles.yaml le asigna {slug}"
+                )
     for dataset in DATASETS:
         if ADMIN_ROLE not in _readers(rows, dataset):
             problems.append(f"{source}: {ADMIN_ROLE} × {dataset} debe ser read (acceso total)")
@@ -634,7 +642,7 @@ def check_grants(rows: Sequence[Row], grants: Iterable[Key], source: str) -> lis
     """Effective ``SELECT`` of ``bi_reader`` in core/marts = datasets read by some role.
 
     Missing: a dataset with ``read`` and no effective ``SELECT``. Extra: an
-    effective ``SELECT`` on a core/marts relation that is not one of the four
+    effective ``SELECT`` on a core/marts relation that is not one of the five
     datasets or whose dataset is ``none`` for every role.
     """
     problems: list[str] = []

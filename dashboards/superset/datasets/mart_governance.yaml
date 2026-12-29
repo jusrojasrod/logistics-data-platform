@@ -95,17 +95,6 @@ metrics:
   currency: null
   extra: null
   warning_text: null
-- metric_name: dq_score_pending
-  verbose_name: DQ Score (sin datos)
-  metric_type: null
-  expression: CAST(NULL AS NUMERIC)
-  description: >-
-    El DQ Score no se calcula en este corte: la métrica es siempre nula y se
-    muestra como sin datos, nunca como cero.
-  d3format: null
-  currency: null
-  extra: null
-  warning_text: null
 columns:
 - column_name: dataset_name
   verbose_name: Dataset
@@ -204,7 +193,7 @@ columns:
   python_date_format: null
   extra: null
 - column_name: drift_count_total
-  verbose_name: Drift acumulado
+  verbose_name: Drift del día
   is_dttm: false
   is_active: true
   type: BIGINT

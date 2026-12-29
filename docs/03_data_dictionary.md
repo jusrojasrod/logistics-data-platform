@@ -978,7 +978,7 @@ Un rechazo por DQ-002 no aparece ni en `stg_tms__shipments_valid` ni en `fact_sh
 
 ## 10. `marts`
 
-Los marts son agregados de consumo construidos por dbt a partir de `core`; no son hechos. `mart_operations` y `mart_commercial` son tablas que se reconstruyen en cada `dbt build`; `mart_governance` es una vista (§10.6). El DAG `dag_build_marts` ejecuta esa construcción cada día a las 03:30 ([`07_runbook.md`](07_runbook.md) §2.1). El BI lee los marts y, para el detalle, `core.fact_shipments` (§10.3).
+Los marts son agregados de consumo construidos por dbt a partir de `core`, salvo las dos vistas de gobierno, que leen `meta`; no son hechos. `mart_operations` y `mart_commercial` son tablas que se reconstruyen en cada `dbt build`; `mart_governance` (§10.6) y `mart_data_quality` (§10.7) son vistas. El DAG `dag_build_marts` ejecuta esa construcción cada día a las 03:30 ([`07_runbook.md`](07_runbook.md) §2.1). El BI lee los marts y, para el detalle, `core.fact_shipments` (§10.3).
 
 dbt construye como `etl_writer`, que es el dueño de las tablas y vistas de `stg`, `quarantine`, `core` y `marts` y de las semillas de `meta`.
 
@@ -1148,7 +1148,7 @@ El modelo `dbt/models/marts/commercial/mart_commercial.sql` referencia los cuatr
 
 ### 10.6 `marts.mart_governance`
 
-Es una vista, no una tabla: cada consulta lee el estado actual de `meta.datasets` y `meta.api_runs`. Así la frescura se compara con la hora de la consulta y no queda fija en la última construcción. El catálogo la registra como una más de las 24 tablas publicadas.
+Es una vista, no una tabla: cada consulta lee el estado actual de `meta.datasets` y `meta.api_runs`. Así la frescura se compara con la hora de la consulta y no queda fija en la última construcción. El catálogo la registra como una más de las 25 tablas publicadas.
 
 Grano: una fila por combinación **observada** de `dataset_name` × `day`, sin rejilla completa. `day` es `finished_at::date` de las ejecuciones de `meta.api_runs`; si el dataset no se ejecutó ese día, se conserva `updated_at::date` de `meta.datasets`. Un dataset sin ejecución conserva así su día de actualización del catálogo con sus conteos a cero.
 
@@ -1175,7 +1175,7 @@ Claves: `dataset_name` es el nombre del dataset del catálogo escrito por los co
 | `documents_total` | `bigint` | — | Documentos procesados: `Σ(documents)` |
 | `drift_count_total` | `bigint` | — | Desviaciones observadas: `Σ(drift_count)` |
 
-Los conteos de ejecución se proyectan con `coalesce(..., 0)` cuando el día procede solo del catálogo. Frescura y cobertura se reportan como atributos observados; no se calculan tasas ni porcentajes. No se calcula ni persiste ningún puntaje de calidad: ese resultado queda «por medir» hasta que exista una fuente persistida.
+Los conteos de ejecución se proyectan con `coalesce(..., 0)` cuando el día procede solo del catálogo. Frescura y cobertura se reportan como atributos observados; no se calculan tasas ni porcentajes. Este mart no calcula ningún puntaje de calidad: el DQ Score lo mide el gobierno, se guarda en `meta.dq_results` y se consulta en `marts.mart_data_quality` (§10.7).
 
 Tests del mart:
 
@@ -1193,6 +1193,57 @@ meta.api_runs ─┴─► marts.mart_governance
 ```
 
 `meta.datasets` y `meta.api_runs` son tablas escritas por los conectores, no modelos dbt; el modelo `dbt/models/marts/governance/mart_governance.sql` las referencia con nombre cualificado literal y no usa `source(`, `raw`, `stg` ni `quarantine`. La consulta `benchmarks/queries/pipeline_governance.sql` consume este mart para el estado del pipeline de datos.
+
+### 10.7 `marts.mart_data_quality`
+
+Publica las mediciones que el gobierno guarda en `meta`, con el nombre, el umbral y el resultado de cada regla. No recalcula ningún valor. Es una vista porque la calidad se mide después de construir: una tabla mostraría siempre la medición anterior. En una base nueva nace vacía y se llena con la primera ejecución de `dag_governance_quality`.
+
+Grano: una fila por `run_id` × `rule_id` × `dataset_name`. El DQ Score es la fila con `rule_id = 'scorecard'` y `dataset_name = 'core+marts'`. El mart no crea claves sustitutas. El modelo declara el grano en `dbt/models/marts/governance/_schema.yml`.
+
+| Columna | Tipo | Garantía | Descripción |
+|---|---|---|---|
+| `run_id` | `text` | `not_null`; parte del grano | Ejecución del gobierno que hizo la medición |
+| `rule_id` | `text` | `not_null`; parte del grano | Código de la regla, o `scorecard` para el DQ Score |
+| `dataset_name` | `text` | `not_null`; parte del grano | Dataset evaluado |
+| `measured_on` | `date` | `not_null` | Día de la medición, en UTC |
+| `measured_at` | `timestamp with time zone` | — | Hora de la medición; la comparten todas las filas de una ejecución |
+| `component` | `text` | — | Componente del DQ Score al que aporta la regla |
+| `value` | `numeric` | — | Valor medido, tal como se guardó; nulo si no había nada que evaluar. En la fila del DQ Score, puntaje de 0 a 100 |
+| `threshold` | `text` | — | Umbral vigente en `meta.dq_rules`, no el del día de la medición; nulo en la fila del DQ Score |
+| `rows_evaluated` | `bigint` | `not_null` | Filas evaluadas; en la frescura, tablas o fuentes |
+| `rule_name` | `text` | — | Nombre de la regla, o `DQ Score` |
+| `result` | `text` | `Cumple`, `No cumple`, `Sin dato` o nulo | Resultado de la regla en esa medición |
+| `is_latest_measurement` | `boolean` | `not_null` | Verdadero en las filas de la última medición |
+
+**Resultado.** Sale de las alertas de `meta.dq_alerts`, no de comparar otra vez el valor con el umbral:
+
+| Valor | Cuándo |
+|---|---|
+| `No cumple` | La medición dejó una alerta de esa regla |
+| `Sin dato` | No hay alerta y `value` es nulo: no había nada que evaluar |
+| `Cumple` | En los demás casos |
+| Nulo | En la fila del DQ Score: no es una regla ni tiene umbral, así que no se puede decir si cumple |
+
+**Última medición.** Es la ejecución con la fila de DQ Score más reciente, por hora y no por día: si hay dos el mismo día, cuenta la segunda.
+
+Tests del mart:
+
+| Test | Qué comprueba |
+|---|---|
+| `dbt_utils.unique_combination_of_columns` | Una sola fila por `run_id`, `rule_id` y `dataset_name` |
+| `not_null` de `run_id`, `rule_id`, `dataset_name`, `measured_on`, `rows_evaluated` e `is_latest_measurement` | Toda fila tiene grano, día y filas evaluadas |
+| `accepted_values` de `result` | Solo los tres resultados; admite el nulo del DQ Score |
+| `dbt/tests/assert_mart_data_quality_matches_results.sql` | La vista tiene las mismas mediciones que `meta.dq_results`, en los dos sentidos, y una sola ejecución es la última, con un solo DQ Score. Sin mediciones, pasa |
+
+Linaje:
+
+```text
+meta.dq_results ─┐
+meta.dq_alerts  ─┼─► marts.mart_data_quality ─► dashboard «Calidad y gobierno»
+meta.dq_rules   ─┘
+```
+
+`meta.dq_results` y `meta.dq_alerts` las escribe el gobierno y el modelo las nombra de forma literal; `meta.dq_rules` es una semilla de dbt.
 
 ## 11. Ingesta por API
 

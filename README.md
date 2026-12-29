@@ -51,7 +51,7 @@ flowchart LR
         STG["stg"]
         QUA["quarantine"]
         CORE["core"]
-        MARTS["marts: operación, comercial y gobierno"]
+        MARTS["marts: operación, comercial, gobierno y calidad"]
         META["meta"]
     end
     TMS & ERP & CRM --> BATCH
@@ -91,12 +91,12 @@ Las líneas continuas funcionan hoy; las punteadas son extensiones que todavía 
 - **Core operativo.** Dimensiones SCD2 con miembro inferido [`dim_vehicle`](dbt/models/core/dimensions/dim_vehicle.sql) y [`dim_driver`](dbt/models/core/dimensions/dim_driver.sql); hechos de viajes ([`fact_trips`](dbt/models/core/facts/fact_trips.sql)), eventos de envío ([`fact_shipment_events`](dbt/models/core/facts/fact_shipment_events.sql)) y combustible ([`fact_fuel_transactions`](dbt/models/core/facts/fact_fuel_transactions.sql)); tabla puente envío–viaje que reparte los kilómetros en vacío del viaje por peso o volumen por kilómetro cargado, o en partes iguales ([`bridge_shipment_trip`](dbt/models/core/bridge/bridge_shipment_trip.sql)).
 - **Core financiero.** Tarifas SCD2 ([`dim_tariff`](dbt/models/core/dimensions/dim_tariff.sql)); facturación por línea de factura con su pago ([`fact_invoices`](dbt/models/core/facts/fact_invoices.sql)), liquidaciones a carriers ([`fact_carrier_settlements`](dbt/models/core/facts/fact_carrier_settlements.sql)) y costos por envío y componente ([`fact_shipment_costs`](dbt/models/core/facts/fact_shipment_costs.sql)), con los montos en su moneda original.
 - **Incidencias y ofertas.** Hechos de incidencias de carriers ([`fact_carrier_incidents`](dbt/models/core/facts/fact_carrier_incidents.sql)) y de ofertas de carga con su respuesta ([`fact_carrier_tenders`](dbt/models/core/facts/fact_carrier_tenders.sql)), ligados a `fact_shipments` y `dim_carrier`.
-- **Tres marts.** [`mart_operations`](dbt/models/marts/operations/mart_operations.sql), diario, con los conteos de OTIF, OTD e In Full; [`mart_commercial`](dbt/models/marts/commercial/mart_commercial.sql), mensual y por moneda, sin convertir, con ingresos, costos y sus conteos; y [`mart_governance`](dbt/models/marts/governance/mart_governance.sql), con la frescura, la documentación y las ejecuciones de los datasets de la API. Tres tests de dbt los concilian con sus fuentes ([operación](dbt/tests/assert_mart_reconciles_fact_shipments.sql), [comercial](dbt/tests/assert_mart_commercial_reconciles.sql), [gobierno](dbt/tests/assert_mart_governance_reconciles.sql)).
+- **Cuatro marts.** [`mart_operations`](dbt/models/marts/operations/mart_operations.sql), diario, con los conteos de OTIF, OTD e In Full; [`mart_commercial`](dbt/models/marts/commercial/mart_commercial.sql), mensual y por moneda, sin convertir, con ingresos, costos y sus conteos; [`mart_governance`](dbt/models/marts/governance/mart_governance.sql), con la frescura, la documentación y las ejecuciones de los datasets de la API; y [`mart_data_quality`](dbt/models/marts/governance/mart_data_quality.sql), con las mediciones de calidad y el resultado de cada regla. Cuatro tests de dbt los concilian con sus fuentes ([operación](dbt/tests/assert_mart_reconciles_fact_shipments.sql), [comercial](dbt/tests/assert_mart_commercial_reconciles.sql), [gobierno](dbt/tests/assert_mart_governance_reconciles.sql), [calidad](dbt/tests/assert_mart_data_quality_matches_results.sql)).
 - **Construcción diaria.** [`dag_build_marts`](airflow/dags/dag_build_marts.py) construye y prueba todo el proyecto de dbt con un único `dbt build`, programado a las 03:30.
 - **Gobierno y calidad.** [`dag_governance_quality`](airflow/dags/dag_governance_quality.py), programado a las 04:00, escribe en `meta` el catálogo, el linaje técnico y de negocio, el resultado de 17 reglas de calidad, el DQ Score y las alertas. Los datos personales de conductores se publican enmascarados ([`dim_driver`](dbt/models/core/dimensions/dim_driver.sql)) y la [matriz de accesos](docs/05_governance_policy.md#6-matriz-de-accesos) se comprueba con [`check_access_matrix.py`](scripts/check_access_matrix.py).
 - **Archivo y respaldos.** [`dag_archive_raw`](airflow/dags/dag_archive_raw.py) exporta cada mes a Parquet las particiones de `raw` de más de seis meses, sin borrar filas. [`dag_backup_postgres`](airflow/dags/dag_backup_postgres.py) vuelca cada semana las tres bases en una carpeta local, con manifiestos, y conserva 30 días. Las dos vías tienen una restauración de prueba ([runbook, §5.2](docs/07_runbook.md#52-restauración-de-prueba) y [§6.4](docs/07_runbook.md#64-restauración-de-prueba)).
 - **Siete DAGs.** Los seis anteriores nacen pausados y dejan un registro de cada ejecución en `meta.pipeline_runs`; el séptimo, [`dag_smoke`](airflow/dags/dag_smoke.py), solo comprueba el entorno.
-- **BI.** Cuatro dashboards en Superset con 20 gráficos: [«Operación»](dashboards/superset/dashboards/operations_overview.yaml), [«Comercial y rentabilidad»](dashboards/superset/dashboards/commercial_profitability.yaml), [«Calidad y gobierno»](dashboards/superset/dashboards/data_quality.yaml) y [«Mi operación»](dashboards/superset/dashboards/my_operations.yaml). [Cinco roles](dashboards/superset/roles.yaml) deciden quién ve cada uno, y [una regla RLS](dashboards/superset/rls/carrier_external.yaml) limita a cada carrier a sus propios envíos. Todo está versionado en YAML, se importa con `make import-superset` ([`import_superset.sh`](scripts/import_superset.sh)) y lee por una conexión de solo lectura. El DQ Score todavía no se muestra en «Calidad y gobierno»: su gráfico sale sin datos a propósito.
+- **BI.** Cuatro dashboards en Superset con 21 gráficos: [«Operación»](dashboards/superset/dashboards/operations_overview.yaml), [«Comercial y rentabilidad»](dashboards/superset/dashboards/commercial_profitability.yaml), [«Calidad y gobierno»](dashboards/superset/dashboards/data_quality.yaml) y [«Mi operación»](dashboards/superset/dashboards/my_operations.yaml). [Cinco roles](dashboards/superset/roles.yaml) deciden quién ve cada uno, y [una regla RLS](dashboards/superset/rls/carrier_external.yaml) limita a cada carrier a sus propios envíos. Todo está versionado en YAML, se importa con `make import-superset` ([`import_superset.sh`](scripts/import_superset.sh)) y lee por una conexión de solo lectura. «Calidad y gobierno» muestra el DQ Score de la última medición, con su día y sus filas evaluadas, y las reglas que no cumplen o no tienen dato.
 - **CI y estructura.** GitHub Actions ejecuta ruff, black, pytest, `dbt parse` y la verificación de estructura ([`ci.yml`](.github/workflows/ci.yml)); un segundo workflow ([`structure-guard.yml`](.github/workflows/structure-guard.yml)) aplica la allowlist de rutas de [`verify_structure.py`](scripts/verify_structure.py). sqlfluff corre en local con `make lint` y en pre-commit.
 - **Ensayo en GitHub Actions.** El workflow [`platform-rehearsal.yml`](.github/workflows/platform-rehearsal.yml), que solo se lanza a mano, levanta la plataforma desde cero en una máquina temporal, ejecuta con Airflow la ingesta, dbt y la medición de calidad, y prepara una página estática con las medidas y capturas de Superset y Airflow. **Es un ensayo puntual, no producción ni operación continua:** la máquina se destruye al terminar y ningún servicio queda en marcha. El ensayo del 2026-12-28 que recogen las [medidas publicadas](benchmarks/results/actions_rehearsal.md) terminó sin errores, con 12 avisos de dbt y 4 de 17 reglas de calidad por debajo de su umbral y otra sin datos. La [página pública](https://jusrojasrod.github.io/logistics-data-platform/) solo cambia cuando se aprueba la publicación de un ensayo. Cómo se lanza y se aprueba: [runbook, §2.2](docs/07_runbook.md#22-ensayo-en-github-actions).
 - **Mediciones.** Tiempo, memoria y disco del generador y de la ingesta batch, en [`tms_generator_scale.md`](benchmarks/results/tms_generator_scale.md) y [`erp_crm_generator_scale.md`](benchmarks/results/erp_crm_generator_scale.md).
@@ -124,23 +124,23 @@ Generador ERP/CRM y carga de archivos a `raw`, medición del 2026-11-16 ([tabla 
 
 ### Tamaño del proyecto
 
-Conteo del 2026-12-28 sobre el repositorio, con `find`, `ls`, `dbt ls --resource-type test` y `pytest --collect-only -q`:
+Conteo del 2026-12-29 sobre el repositorio, con `find`, `ls`, `dbt ls --resource-type test` y `pytest --collect-only -q`:
 
 | Elemento | Cantidad |
 |---|---|
 | Modelos dbt en `staging` | 64 |
 | Modelos dbt en `quarantine` | 5 |
 | Modelos dbt en `core` | 21 |
-| Modelos dbt en `marts` | 3 |
-| Tests singulares de dbt (`dbt/tests/`) | 32 |
-| Tests de dbt (genéricos y singulares) | 337 |
+| Modelos dbt en `marts` | 4 |
+| Tests singulares de dbt (`dbt/tests/`) | 33 |
+| Tests de dbt (genéricos y singulares) | 346 |
 | DAGs de Airflow | 7 |
-| Tests de pytest recogidos | 935 |
+| Tests de pytest recogidos | 965 |
 | ADRs | 5 |
 
 ## Galería
 
-Las capturas de Superset y Airflow son de un ensayo del 2026-12-28 en GitHub Actions ([ejecución 52405035072](https://github.com/jusrojasrod/logistics-data-platform/actions/runs/52405035072)), posterior al de las [medidas publicadas](benchmarks/results/actions_rehearsal.md). Los datos son sintéticos: sus valores no son resultados de negocio.
+Las capturas de Superset y Airflow son de dos ensayos en GitHub Actions: «Comercial y rentabilidad», del 2026-12-29 ([ejecución 52435909834](https://github.com/jusrojasrod/logistics-data-platform/actions/runs/52435909834)); «Operación» y Airflow, del 2026-12-28 ([ejecución 52405035072](https://github.com/jusrojasrod/logistics-data-platform/actions/runs/52405035072)). Los dos son posteriores al de las [medidas publicadas](benchmarks/results/actions_rehearsal.md). Los datos son sintéticos: sus valores no son resultados de negocio.
 
 ![Dashboard «Operación» en Superset: tres líneas mensuales de OTIF, OTD e In Full, y barras de OTIF por cliente y por ruta con los 20 valores más altos](docs/assets/screenshots/operations_overview.png)
 
@@ -148,7 +148,7 @@ Las capturas de Superset y Airflow son de un ensayo del 2026-12-28 en GitHub Act
 
 ![Dashboard «Comercial y rentabilidad» en Superset: una nota sobre cómo leer los importes y ocho gráficos de líneas mensuales de ingreso, costos, margen, costo por envío y exactitud de factura](docs/assets/screenshots/commercial_profitability.png)
 
-*Superset, dashboard «Comercial y rentabilidad», sobre `mart_commercial`. Importes en pesos colombianos (COP). Ensayo del 2026-12-28, datos sintéticos.*
+*Superset, dashboard «Comercial y rentabilidad», sobre `mart_commercial`. Importes en pesos colombianos (COP). Ensayo del 2026-12-29, datos sintéticos.*
 
 ![Ejecución de dag_build_marts en Airflow, con las tareas prepare_inputs y dbt_build en estado Success](docs/assets/screenshots/airflow_build_marts.png)
 
@@ -165,7 +165,7 @@ Las capturas de Superset y Airflow son de un ensayo del 2026-12-28 en GitHub Act
 | OTIF, OTD, In Full | `mart_operations` y dashboard «Operación» | por medir |
 | Costo por envío, margen bruto | `mart_commercial` y dashboard «Comercial y rentabilidad» | por medir |
 | Deadhead y utilización de flota | pendiente | por medir |
-| Calidad del dato (DQ Score) | [`dag_governance_quality`](airflow/dags/dag_governance_quality.py) | medido en dos ejecuciones distintas, que no indican una mejora: 70.0000 el 2026-12-21 ([detalle](docs/06_quality_rules.md#54-resultados)) y 80 el 2026-12-28 ([ensayo](benchmarks/results/actions_rehearsal.md)), cada una sobre 815 916 filas evaluadas. Tasa de rechazo, aparte: por medir |
+| Calidad del dato (DQ Score) | `mart_data_quality` y dashboard «Calidad y gobierno» | medido en dos ejecuciones distintas, que no indican una mejora: 70.0000 el 2026-12-21 ([detalle](docs/06_quality_rules.md#54-resultados)) y 80 el 2026-12-28 ([ensayo](benchmarks/results/actions_rehearsal.md)), cada una sobre 815 916 filas evaluadas. Tasa de rechazo, aparte: por medir |
 | Rendimiento de consultas | consulta de referencia en `benchmarks/queries/` | por medir |
 | Escala del generador y de la ingesta batch | generación, publicación, extracción y carga | medida en [`benchmarks/results/`](benchmarks/results/) |
 
@@ -193,8 +193,8 @@ Las capturas de Superset y Airflow son de un ensayo del 2026-12-28 en GitHub Act
 - Staging con cuarentena y core de envíos ([`fact_shipments.sql`](dbt/models/core/facts/fact_shipments.sql)).
 - Core operativo: flota SCD2, viajes, eventos, combustible y tabla puente ([`bridge_shipment_trip.sql`](dbt/models/core/bridge/bridge_shipment_trip.sql)).
 - Core financiero, incidencias y ofertas ([`fact_invoices.sql`](dbt/models/core/facts/fact_invoices.sql), [`fact_carrier_tenders.sql`](dbt/models/core/facts/fact_carrier_tenders.sql)).
-- Marts de operación, comercial y de gobierno, con construcción diaria ([`dag_build_marts.py`](airflow/dags/dag_build_marts.py)).
-- Cuatro dashboards, cinco roles y RLS en Superset ([`dashboards/superset/`](dashboards/superset/README.md)).
+- Marts de operación, comercial, de gobierno y de calidad, con construcción diaria ([`dag_build_marts.py`](airflow/dags/dag_build_marts.py)).
+- Cuatro dashboards, con el DQ Score en «Calidad y gobierno», cinco roles y RLS en Superset ([`dashboards/superset/`](dashboards/superset/README.md)).
 - Gobierno de datos: catálogo y linaje en `meta`, máscara de datos personales, matriz de accesos y primeras mediciones del DQ Score ([`05_governance_policy.md`](docs/05_governance_policy.md), [`06_quality_rules.md`](docs/06_quality_rules.md)).
 - Archivo de `raw` en Parquet y respaldos locales con restauración de prueba ([`dag_archive_raw.py`](airflow/dags/dag_archive_raw.py), [`dag_backup_postgres.py`](airflow/dags/dag_backup_postgres.py)).
 - Anexo documental de Power BI ([`08_powerbi_mapping.md`](docs/08_powerbi_mapping.md)).
@@ -206,7 +206,6 @@ Las capturas de Superset y Airflow son de un ensayo del 2026-12-28 en GitHub Act
 
 ### Pendiente
 
-- DQ Score en el dashboard «Calidad y gobierno».
 - Scorecard de carriers.
 - Benchmark de consultas medido: el [protocolo](docs/09_performance.md) existe, sin tiempos publicados.
 - Mediciones publicadas de OTIF, costos, margen, frescura y tasa de rechazo.

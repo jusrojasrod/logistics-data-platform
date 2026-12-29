@@ -33,12 +33,21 @@ Airflow tarda cerca de un minuto en migrar la base la primera vez. Si `make up` 
 
 | Tarea | Qué hace | Tiempo límite por intento |
 |---|---|---|
-| `prepare_inputs` | Instala los paquetes de dbt si faltan. Si algún recurso de la API no tiene filas en `raw.api_items`, carga su última ejecución `ok`; si ya las tiene, no lo toca | 5 min |
+| `prepare_inputs` | Instala los paquetes de dbt si faltan. Crea las tablas de `meta` que escribe el gobierno, si faltan: `marts.mart_data_quality` las lee. Si algún recurso de la API no tiene filas en `raw.api_items`, carga su última ejecución `ok`; si ya las tiene, no lo toca | 5 min |
 | `dbt_build` | Un único `dbt build`, conectado como `etl_writer`: `stg`, `quarantine`, `core`, `marts`, semillas y pruebas | 10 min |
 
-**Las cifras de negocio no cambian de un día a otro.** El generador usa una semilla y una fecha de corte fijas, así que cada construcción repite OTIF, costos y márgenes mientras no se carguen otros datos. Sí cambian los datos de gobierno. Los gráficos basados en los marts pueden tardar hasta una hora en mostrar una construcción nueva, por la caché de Superset. Los de `core.fact_shipments` no usan caché y la muestran al momento.
+**Las cifras de negocio no cambian de un día a otro.** El generador usa una semilla y una fecha de corte fijas, así que cada construcción repite OTIF, costos y márgenes mientras no se carguen otros datos. Sí cambian los datos de gobierno. Los gráficos basados en los marts pueden tardar hasta una hora en mostrar una construcción nueva, por la caché de Superset. Los de `core.fact_shipments` y `marts.mart_data_quality` no usan caché: los primeros, porque una caché podría mostrar a un carrier los envíos de otro; los segundos, porque la calidad se mide después de construir y se vería la medición anterior.
 
-**Base nueva.** La primera carga necesita una ejecución `ok` de cada recurso de la API. Hay que ejecutar antes `dag_ingest_batch` y `dag_ingest_apis`; si no, `prepare_inputs` falla con `sin ejecución ok:` y los recursos que faltan.
+**Base nueva.** La primera carga necesita una ejecución `ok` de cada recurso de la API. Hay que ejecutar antes `dag_ingest_batch` y `dag_ingest_apis`; si no, `prepare_inputs` falla con `sin ejecución ok:` y los recursos que faltan. La primera construcción se hace con `dag_build_marts`, no con `make dbt-build`: es `prepare_inputs` quien crea las tablas de `meta` que necesita dbt.
+
+**Actualizar una instalación.** Al traer una versión nueva del código, primero la construcción y después los dashboards:
+
+```bash
+docker exec nexora-airflow-scheduler airflow dags test dag_build_marts <fecha ISO>
+make import-superset
+```
+
+Al revés, la importación falla si un dataset usa una tabla o vista que todavía no existe, por ejemplo `marts.mart_data_quality no tiene [...]`. Se arregla construyendo e importando otra vez.
 
 **Ver si falló.** No hay aviso por correo. El fallo se ve en la interfaz de Airflow, con el registro de cada tarea, y en `meta.pipeline_runs`:
 
@@ -118,7 +127,7 @@ El job `rehearsal` tardó unos 21 minutos en la suma de sus fases el 2026-12-28 
 
 **Revisar y aprobar.** Con `rehearsal` en verde, `publish` queda esperando:
 
-1. En el run, descargar el artefacto `rehearsal-page`, abrir `index.html` y mirar las cinco capturas. Un gráfico con ejes pero sin puntos no se detecta de forma automática. «DQ Score (sin datos)» sale vacío a propósito.
+1. En el run, descargar el artefacto `rehearsal-page`, abrir `index.html` y mirar las cinco capturas. Un gráfico con ejes pero sin puntos no se detecta de forma automática. Ningún gráfico sale vacío a propósito.
 2. Si está bien: `Review deployments` → `github-pages` → `Approve and deploy`. La página queda en <https://jusrojasrod.github.io/logistics-data-platform/>; hasta la primera aprobación, esa dirección responde 404.
 3. Si no está bien: `Review deployments` → `github-pages` → `Reject`.
 
@@ -133,6 +142,8 @@ El artefacto dura 7 días: pasado ese plazo hay que lanzar otro ensayo. Un ensay
 | `<dag>: failed` | Un DAG falló | Debajo están las últimas líneas de cada tarea fallida |
 | `checks:` | Una comprobación no se cumple: DAGs, dbt, conteos, calidad o contenedores | La línea dice cuál |
 | `capture:` con `fallos: N` | Una o más páginas no se pudieron capturar | Al final están todas; las imágenes, en el artefacto `capture-diagnostics` |
+| `capture: acceso de <usuario>, intento 1 de 2: <motivo>` | El primer acceso a Superset o Airflow falló o no terminó en 60 s, y se probó otra vez | Nada, si después sale `intento 2 de 2: correcto`. Si no, mirar el motivo |
+| `credenciales rechazadas en el acceso de <usuario>` | Superset o Airflow rechazó el usuario o la contraseña. No se reintenta | Revisar la fase que crea los usuarios |
 | `secret_scan:` con coincidencias | Una contraseña del ensayo aparece en un registro, en el resumen o en la página | No se sube nada. Corregir la causa antes de repetir |
 
 Las contraseñas del ensayo se crean en cada ejecución y desaparecen con la máquina; en los registros salen como `***`.
