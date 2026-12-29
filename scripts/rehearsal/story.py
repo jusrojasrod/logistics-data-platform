@@ -4,6 +4,9 @@
 ``story`` de ``results.json``: recuentos como enteros; importes, kilómetros y segundos, como el
 texto que da la base. ``facts`` calcula las cifras derivadas como fracciones exactas y ``figure``
 las redondea una sola vez, al escribirlas.
+
+Cada titular tiene condiciones que deben cumplirse. ``build`` las comprueba y ``verdict`` las repite
+sobre el bloque guardado, sin leer el resultado anterior. Si alguna falla, no se publica.
 """
 
 from __future__ import annotations
@@ -11,8 +14,9 @@ from __future__ import annotations
 import calendar
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from fractions import Fraction
+from math import isqrt
 from statistics import median
 from typing import Any
 
@@ -27,6 +31,9 @@ COST_TO = "2026-09-01"
 LOW_MONTHS = frozenset({4, 5, 10, 11})
 TARIFFS = ("low", "middle", "high")
 JANUARIES = ("2025-01-01", "2026-01-01")
+# Valor crítico del 95 % en una distribución normal.
+Z95 = Fraction(196, 100)
+SERVICE_MARGIN = Fraction(3, 100)
 
 QUERIES: dict[str, str] = {
     # Periodo y OTIF total (OP-01).
@@ -303,26 +310,32 @@ def _keys(rows: Mapping[str, Sequence[Row]]) -> dict[str, tuple[str, Sequence[st
     }
 
 
+def _label(message: str) -> str:
+    """El titular principal se apoya en M1 y M3, así que cae con cualquiera de los dos."""
+    return f"{message} y titular principal" if message in ("M1", "M3") else message
+
+
 def _missing(rows: Mapping[str, Sequence[Row]]) -> list[str]:
     """Consultas sin filas, con datos nulos, con divisores a cero o con filas de más o de menos."""
     problems = []
     for name, message in MESSAGES.items():
+        label = _label(message)
         found = rows.get(name) or []
         if not found:
-            problems.append(f"{message} {name}: sin filas")
+            problems.append(f"{label} {name}: sin filas")
         for row in found:
             for column, value in row.items():
                 if value is None:
-                    problems.append(f"{message} {name}: {column} sin dato")
+                    problems.append(f"{label} {name}: {column} sin dato")
                 elif column in DIVISORS and Fraction(value) <= 0:
-                    problems.append(f"{message} {name}: {column} es {value}; se espera más de 0")
+                    problems.append(f"{label} {name}: {column} es {value}; se espera más de 0")
     if problems:
         return problems
     for name, (column, expected) in _keys(rows).items():
         found = [row[column] for row in rows[name]]
         if sorted(found) != sorted(expected):
             wrong = sorted(set(found) ^ set(expected)) or ["filas repetidas"]
-            problems.append(f"{MESSAGES[name]} {name}: no cuadra {', '.join(wrong)}")
+            problems.append(f"{_label(MESSAGES[name])} {name}: no cuadra {', '.join(wrong)}")
     return problems
 
 
@@ -331,7 +344,7 @@ def _pick(row: Row, *columns: str) -> Row:
 
 
 def build(rows: Mapping[str, Sequence[Row]]) -> tuple[Row, list[str]]:
-    """Bloque ``story`` y sus problemas. Si falta un dato, el bloque sale vacío."""
+    """Bloque ``story`` y sus problemas: datos que faltan, con el bloque vacío, o condiciones."""
     problems = _missing(rows)
     if problems:
         return {}, problems
@@ -341,7 +354,7 @@ def build(rows: Mapping[str, Sequence[Row]]) -> tuple[Row, list[str]]:
     service = sorted(rows["service_months"], key=lambda row: row["month"])
     complete = [row for row in service if _is_complete(row["month"], last_day)]
     if period["closed"] == period["otif"]:
-        return {}, ["M1 period: sin incumplimientos que explicar"]
+        return {}, [f"{_label('M1')} period: sin incumplimientos que explicar"]
     low = [row for row in complete if _is_low(row["month"])]
     if not low or len(low) == len(complete):
         return {}, ["M2 service_months: no hay meses completos que comparar"]
@@ -414,7 +427,7 @@ def build(rows: Mapping[str, Sequence[Row]]) -> tuple[Row, list[str]]:
             "checks": [],
         },
     }
-    return {
+    story: Row = {
         "period": _pick(period, "first_day", "last_day", "shipments", "closed", "otif"),
         "sources": [
             {
@@ -424,8 +437,16 @@ def build(rows: Mapping[str, Sequence[Row]]) -> tuple[Row, list[str]]:
             }
             for row in service
         ],
+        "checks": [],
         "messages": messages,
-    }, []
+    }
+    results = _evaluate(story)
+    for item in results:
+        target = messages.get(item.message, story)
+        target["checks"].append(
+            {"id": item.id, "value": item.value, "limit": item.limit, "ok": item.ok}
+        )
+    return story, _failures(results)
 
 
 def _service(rows: Sequence[Row]) -> Fraction:
@@ -444,55 +465,348 @@ def _tariff(row: Row) -> Tariff:
     )
 
 
-def facts(story: Mapping[str, Any]) -> Facts:
-    """Cifras derivadas del bloque ``story``, sin redondear."""
-    m1, m2, m3, m4 = (story["messages"][name] for name in ("M1", "M2", "M3", "M4"))
-    period, reasons = story["period"], m1["values"]
+def _reason_facts(story: Mapping[str, Any]) -> Row:
+    period, reasons = story["period"], story["messages"]["M1"]["values"]
     unmet = period["closed"] - period["otif"]
+    return {
+        "otif": Fraction(period["otif"], period["closed"]),
+        "unmet": unmet,
+        "unmet_share": Fraction(unmet, period["closed"]),
+        "late_share": Fraction(reasons["late"], unmet),
+        "undelivered_share": Fraction(reasons["undelivered"], unmet),
+        "incomplete_share": Fraction(reasons["incomplete"], unmet),
+        "no_promise_share": Fraction(reasons["no_promise"], unmet),
+        "late_median_hours": Fraction(reasons["late_median_seconds"]) / 3600,
+    }
 
-    low = [row for row in m2["series"] if _is_low(row["month"])]
-    rest = [row for row in m2["series"] if not _is_low(row["month"])]
 
-    tariffs = {row["tariff"]: _tariff(row) for row in m3["series"]}
+def _month_facts(story: Mapping[str, Any]) -> Row:
+    series = story["messages"]["M2"]["series"]
+    low = _service([row for row in series if _is_low(row["month"])])
+    rest = _service([row for row in series if not _is_low(row["month"])])
+    return {
+        "service": {row["month"]: _service([row]) for row in series},
+        "low_service": low,
+        "rest_service": rest,
+        "service_drop": rest - low,
+    }
 
+
+def _tariff_facts(story: Mapping[str, Any]) -> Row:
+    tariffs = {row["tariff"]: _tariff(row) for row in story["messages"]["M3"]["series"]}
+    return {
+        "tariffs": tariffs,
+        "cost_gap": tariffs["high"].cost_per_km / tariffs["low"].cost_per_km - 1,
+        "service_gap": tariffs["low"].service - tariffs["high"].service,
+    }
+
+
+def _cost_facts(story: Mapping[str, Any]) -> Row:
+    message = story["messages"]["M4"]
+    series = message["series"]
     cost = {
         row["month"]: CostMonth(
             by_date=Fraction(row["mart_cost"]) / row["shipments"],
             by_pickup=Fraction(row["cost_by_pickup"]) / row["with_cost"],
         )
-        for row in m4["series"]
+        for row in series
     }
-    cost_median = median(month.by_date for month in cost.values())
+    by_date = median(month.by_date for month in cost.values())
     by_pickup = median(month.by_pickup for month in cost.values())
-    shipments = sum(row["shipments"] for row in m4["series"])
-
-    return Facts(
-        otif=Fraction(period["otif"], period["closed"]),
-        unmet=unmet,
-        unmet_share=Fraction(unmet, period["closed"]),
-        late_share=Fraction(reasons["late"], unmet),
-        undelivered_share=Fraction(reasons["undelivered"], unmet),
-        incomplete_share=Fraction(reasons["incomplete"], unmet),
-        no_promise_share=Fraction(reasons["no_promise"], unmet),
-        late_median_hours=Fraction(reasons["late_median_seconds"]) / 3600,
-        service={row["month"]: _service([row]) for row in m2["series"]},
-        low_service=_service(low),
-        rest_service=_service(rest),
-        service_drop=_service(rest) - _service(low),
-        tariffs=tariffs,
-        cost_gap=tariffs["high"].cost_per_km / tariffs["low"].cost_per_km - 1,
-        service_gap=tariffs["low"].service - tariffs["high"].service,
-        cost=cost,
-        cost_median=cost_median,
-        cost_median_by_pickup=by_pickup,
-        januaries={
-            row["month"]: January(
-                jump=cost[row["month"]].by_date / cost_median - 1,
-                jump_by_pickup=cost[row["month"]].by_pickup / by_pickup - 1,
-                from_december=Fraction(row["from_december"]) / Fraction(row["amount"]),
+    settled = {row["month"]: row for row in message["values"]["january"]}
+    shipments = sum(row["shipments"] for row in series)
+    return {
+        "cost": cost,
+        "cost_median": by_date,
+        "cost_median_by_pickup": by_pickup,
+        "januaries": {
+            month: January(
+                jump=cost[month].by_date / by_date - 1,
+                jump_by_pickup=cost[month].by_pickup / by_pickup - 1,
+                from_december=Fraction(settled[month]["from_december"])
+                / Fraction(settled[month]["amount"]),
             )
-            for row in m4["values"]["january"]
+            for month in JANUARIES
         },
-        cost_shipments=shipments,
-        cost_per_shipment=sum(Fraction(row["mart_cost"]) for row in m4["series"]) / shipments,
+        "cost_shipments": shipments,
+        "cost_per_shipment": sum(Fraction(row["mart_cost"]) for row in series) / shipments,
+    }
+
+
+def facts(story: Mapping[str, Any]) -> Facts:
+    """Cifras derivadas del bloque ``story``, sin redondear."""
+    return Facts(
+        **_reason_facts(story), **_month_facts(story), **_tariff_facts(story), **_cost_facts(story)
     )
+
+
+# --- Condiciones ----------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Check:
+    """Resultado de una condición, con su valor y su límite ya escritos."""
+
+    message: str
+    id: str
+    value: str
+    limit: str
+    ok: bool
+
+
+Outcome = tuple[str, str, bool]
+
+
+def _percent(value: Fraction) -> str:
+    return f"{figure(100 * value, 2)} %"
+
+
+def _add_months(day: date, months: int) -> date:
+    number = day.year * 12 + day.month - 1 + months
+    year, month = number // 12, number % 12 + 1
+    return date(year, month, min(day.day, calendar.monthrange(year, month)[1]))
+
+
+def _period(story: Mapping[str, Any]) -> Outcome:
+    first = date.fromisoformat(story["period"]["first_day"])
+    last = date.fromisoformat(story["period"]["last_day"])
+    end = last + timedelta(days=1)
+    whole = 0
+    while _add_months(first, whole + 1) <= end:
+        whole += 1
+    days = (end - _add_months(first, whole)).days
+    novembers = sum(
+        month[5:7] == "11" and _is_complete(month, last.isoformat())
+        for month in _months(first.isoformat(), last.isoformat())
+    )
+    return (
+        f"{whole} meses y {days} días de datos; noviembres completos: {novembers}",
+        "de 22 a 24 meses, sin llegar, y 1 noviembre completo",
+        22 <= whole < 24 and novembers == 1,
+    )
+
+
+def _sources(story: Mapping[str, Any]) -> Outcome:
+    period, sources, series = story["period"], story["sources"], story["messages"]["M2"]["series"]
+    costs = story["messages"]["M4"]["series"]
+    wrong = [
+        f"{row['month'][:7]}: {name} {row[name]} en core y {row[f'mart_{name}']} en mart_operations"
+        for row in sources
+        for name in ("closed", "otif")
+        if row[name] != row[f"mart_{name}"]
+    ]
+    wrong += [
+        f"{row['month'][:7]}: costo {row['cost_by_date']} en core y {row['mart_cost']} "
+        "en mart_commercial"
+        for row in costs
+        if Fraction(row["cost_by_date"]) != Fraction(row["mart_cost"])
+    ]
+    wrong += [
+        f"{name}: los meses suman {total} y el periodo tiene {period[name]}"
+        for name in ("closed", "otif")
+        if (total := sum(row[name] for row in sources)) != period[name]
+    ]
+    if [row["month"] for row in sources] != _months(period["first_day"], period["last_day"]):
+        wrong.append("faltan o sobran meses de servicio")
+    if [_pick(row, "month", "closed", "otif") for row in series] != [
+        _pick(row, "month", "closed", "otif")
+        for row in sources
+        if _is_complete(row["month"], period["last_day"])
+    ]:
+        wrong.append("la serie de M2 no es la de los meses completos")
+    if [row["month"] for row in costs] != _months(COST_FROM, COST_TO):
+        wrong.append("faltan o sobran meses de costo")
+    return "; ".join(wrong) or "iguales", "core y marts iguales", not wrong
+
+
+def _unmet_share(story: Mapping[str, Any]) -> Outcome:
+    share = _reason_facts(story)["unmet_share"]
+    return _percent(share), "25 % o más y menos de 35 %", 25 <= 100 * share < 35
+
+
+def _late_share(story: Mapping[str, Any]) -> Outcome:
+    share = _reason_facts(story)["late_share"]
+    return _percent(share), "más de 50 %", 100 * share > 50
+
+
+def _reasons_total(story: Mapping[str, Any]) -> Outcome:
+    reasons = story["messages"]["M1"]["values"]
+    total = sum(reasons[name] for name in ("late", "undelivered", "incomplete", "no_promise"))
+    unmet = _reason_facts(story)["unmet"]
+    return f"los motivos suman {total}", f"{unmet} incumplimientos", total == unmet
+
+
+def _low_months(story: Mapping[str, Any]) -> Outcome:
+    service = _month_facts(story)["service"]
+    low = max((share, month) for month, share in service.items() if _is_low(month))
+    rest = min((share, month) for month, share in service.items() if not _is_low(month))
+    return (
+        f"{low[1][:7]} cumple {_percent(low[0])} y el menor del resto es {_percent(rest[0])} "
+        f"({rest[1][:7]})",
+        "por debajo",
+        low[0] < rest[0],
+    )
+
+
+def _gap(story: Mapping[str, Any]) -> Outcome:
+    drop = _month_facts(story)["service_drop"]
+    return f"{figure(100 * drop, 2)} puntos menos", "3 puntos o más", 100 * drop >= 3
+
+
+def _december_peak(story: Mapping[str, Any]) -> Outcome:
+    # Cada periodo va de diciembre a noviembre y se nombra por el año de su diciembre.
+    periods: dict[int, dict[str, int]] = {}
+    for row in story["messages"]["M2"]["series"]:
+        day = date.fromisoformat(row["month"])
+        start = day.year if day.month == 12 else day.year - 1
+        periods.setdefault(start, {})[row["month"]] = row["shipments"]
+    parts, ok = [], len(periods) > 0
+    for start, months in sorted(periods.items()):
+        december = months.pop(f"{start}-12-01", None)
+        month, most = max(months.items(), key=lambda item: item[1], default=("", None))
+        if december is None or most is None:
+            parts.append(f"{start}-12: sin meses que comparar")
+            ok = False
+            continue
+        parts.append(f"{start}-12: {december} envíos; el mayor del resto, {most} ({month[:7]})")
+        ok = ok and december > most
+    return "; ".join(parts), "diciembre, el mes con más envíos de cada periodo", ok
+
+
+def _cost_gap(story: Mapping[str, Any]) -> Outcome:
+    gap = _tariff_facts(story)["cost_gap"]
+    return f"{_percent(gap)} más por km", "20 % o más", 100 * gap >= 20
+
+
+def _root(value: Fraction) -> Fraction:
+    """Raíz con 12 decimales, solo para escribir los extremos del intervalo."""
+    return Fraction(isqrt(value.numerator * 10**24 // value.denominator), 10**12)
+
+
+def _service_interval(story: Mapping[str, Any]) -> Outcome:
+    tariffs = _tariff_facts(story)["tariffs"]
+    low, high = tariffs["low"], tariffs["high"]
+    gap = low.service - high.service
+    variance = sum(
+        (group.service * (1 - group.service) / group.closed for group in (low, high)), Fraction(0)
+    )
+    # Cuadrado de la mitad del intervalo: se comparan cuadrados para no necesitar la raíz.
+    half = Z95**2 * variance
+    room = SERVICE_MARGIN - abs(gap)
+    ok = gap**2 <= half and room > 0 and half < room**2
+    width = _root(half)
+    return (
+        f"diferencia de {figure(100 * gap, 2)} puntos, de {figure(100 * (gap - width), 2)} "
+        f"a {figure(100 * (gap + width), 2)}",
+        "intervalo que incluya el 0 y quede dentro de ±3 puntos",
+        ok,
+    )
+
+
+def _similar_distance(story: Mapping[str, Any]) -> Outcome:
+    distances = [group.distance for group in _tariff_facts(story)["tariffs"].values()]
+    spread = max(distances) / min(distances) - 1
+    return f"{_percent(spread)} entre grupos", "menos de 5 %", 100 * spread < 5
+
+
+def _januaries(story: Mapping[str, Any], name: str) -> dict[str, Fraction]:
+    return {
+        month[:7]: getattr(item, name) for month, item in _cost_facts(story)["januaries"].items()
+    }
+
+
+def _by_month(values: Mapping[str, Fraction]) -> str:
+    return "; ".join(f"{month}: {_percent(value)}" for month, value in values.items())
+
+
+def _january_jump(story: Mapping[str, Any]) -> Outcome:
+    values = _januaries(story, "jump")
+    ok = all(100 * value >= 15 for value in values.values())
+    return _by_month(values), "15 % o más sobre la mediana en los dos eneros", ok
+
+
+def _january_by_pickup(story: Mapping[str, Any]) -> Outcome:
+    values = _januaries(story, "jump_by_pickup")
+    ok = all(-5 < 100 * value < 5 for value in values.values())
+    return _by_month(values), "entre −5 % y 5 %, sin llegar, en los dos eneros", ok
+
+
+def _from_december(story: Mapping[str, Any]) -> Outcome:
+    values = _januaries(story, "from_december")
+    ok = all(100 * value > 50 for value in values.values())
+    return _by_month(values), "más de 50 % en los dos eneros", ok
+
+
+def _fewer_pickups(story: Mapping[str, Any]) -> Outcome:
+    messages = story["messages"]
+    before = {row["month"]: row["shipments"] for row in messages["M2"]["series"]}
+    after = {row["month"]: row["picked_up"] for row in messages["M4"]["series"]}
+    pairs = {
+        january: (after[january], before[f"{int(january[:4]) - 1}-12-01"]) for january in JANUARIES
+    }
+    return (
+        "; ".join(
+            f"{month[:7]}: {january} y {december} en diciembre"
+            for month, (january, december) in pairs.items()
+        ),
+        "menos recogidas que en diciembre en los dos eneros",
+        all(january < december for january, december in pairs.values()),
+    )
+
+
+def _coverage(story: Mapping[str, Any]) -> Outcome:
+    share, month = min(
+        (Fraction(row["with_cost"], row["picked_up"]), row["month"])
+        for row in story["messages"]["M4"]["series"]
+    )
+    return (
+        f"{_percent(share)} de los envíos de {month[:7]} tiene costo",
+        "90 % o más en cada mes",
+        100 * share >= 90,
+    )
+
+
+ALL_MESSAGES = "Todos los mensajes"
+CONDITIONS: dict[str, tuple[str, Callable[[Mapping[str, Any]], Outcome]]] = {
+    "period": (ALL_MESSAGES, _period),
+    "sources": (ALL_MESSAGES, _sources),
+    "unmet_share": ("M1", _unmet_share),
+    "late_share": ("M1", _late_share),
+    "reasons_total": ("M1", _reasons_total),
+    "low_months": ("M2", _low_months),
+    "gap": ("M2", _gap),
+    "december_peak": ("M2", _december_peak),
+    "cost_gap": ("M3", _cost_gap),
+    "service_interval": ("M3", _service_interval),
+    "similar_distance": ("M3", _similar_distance),
+    "january_jump": ("M4", _january_jump),
+    "january_by_pickup": ("M4", _january_by_pickup),
+    "from_december": ("M4", _from_december),
+    "fewer_pickups": ("M4", _fewer_pickups),
+    "coverage": ("M4", _coverage),
+}
+
+
+def _evaluate(story: Mapping[str, Any]) -> list[Check]:
+    """Las 16 condiciones. Un dato que falta cuenta como condición incumplida."""
+    results = []
+    for name, (message, condition) in CONDITIONS.items():
+        try:
+            value, limit, ok = condition(story)
+        except (ArithmeticError, LookupError, TypeError, ValueError, AttributeError) as error:
+            value, limit, ok = f"sin datos ({type(error).__name__})", "un dato válido", False
+        results.append(Check(message, name, value, limit, ok))
+    return results
+
+
+def _failures(results: Sequence[Check]) -> list[str]:
+    return [
+        f"{_label(item.message)} {item.id}: {item.value}; se espera {item.limit}"
+        for item in results
+        if not item.ok
+    ]
+
+
+def verdict(story: Mapping[str, Any]) -> list[str]:
+    """Condiciones que no se cumplen en un bloque ya guardado. No lee su ``ok``."""
+    return _failures(_evaluate(story))
