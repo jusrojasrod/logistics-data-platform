@@ -124,23 +124,23 @@ Generador ERP/CRM y carga de archivos a `raw`, medición del 2026-11-16 ([tabla 
 
 ### Tamaño del proyecto
 
-Conteo del 2026-12-28 sobre el repositorio, con `find`, `ls`, `dbt ls --resource-type test` y `pytest --collect-only -q`:
+Conteo del 2026-12-29 sobre el repositorio, con `find`, `ls`, `dbt ls --resource-type test` y `pytest --collect-only -q`:
 
 | Elemento | Cantidad |
 |---|---|
 | Modelos dbt en `staging` | 64 |
 | Modelos dbt en `quarantine` | 5 |
 | Modelos dbt en `core` | 21 |
-| Modelos dbt en `marts` | 3 |
-| Tests singulares de dbt (`dbt/tests/`) | 32 |
-| Tests de dbt (genéricos y singulares) | 337 |
+| Modelos dbt en `marts` | 4 |
+| Tests singulares de dbt (`dbt/tests/`) | 33 |
+| Tests de dbt (genéricos y singulares) | 346 |
 | DAGs de Airflow | 7 |
-| Tests de pytest recogidos | 935 |
+| Tests de pytest recogidos | 965 |
 | ADRs | 5 |
 
 ## Galería
 
-Las capturas de Superset y Airflow son de un ensayo del 2026-12-28 en GitHub Actions ([ejecución 52405035072](https://github.com/jusrojasrod/logistics-data-platform/actions/runs/52405035072)), posterior al de las [medidas publicadas](benchmarks/results/actions_rehearsal.md). Los datos son sintéticos: sus valores no son resultados de negocio.
+Las capturas de Superset y Airflow son de dos ensayos en GitHub Actions: «Comercial y rentabilidad», del 2026-12-29 ([ejecución 52435909834](https://github.com/jusrojasrod/logistics-data-platform/actions/runs/52435909834)); «Operación» y Airflow, del 2026-12-28 ([ejecución 52405035072](https://github.com/jusrojasrod/logistics-data-platform/actions/runs/52405035072)). Los dos son posteriores al de las [medidas publicadas](benchmarks/results/actions_rehearsal.md). Los datos son sintéticos: sus valores no son resultados de negocio.
 
 ![Dashboard «Operación» en Superset: tres líneas mensuales de OTIF, OTD e In Full, y barras de OTIF por cliente y por ruta con los 20 valores más altos](docs/assets/screenshots/operations_overview.png)
 
@@ -148,7 +148,7 @@ Las capturas de Superset y Airflow son de un ensayo del 2026-12-28 en GitHub Act
 
 ![Dashboard «Comercial y rentabilidad» en Superset: una nota sobre cómo leer los importes y ocho gráficos de líneas mensuales de ingreso, costos, margen, costo por envío y exactitud de factura](docs/assets/screenshots/commercial_profitability.png)
 
-*Superset, dashboard «Comercial y rentabilidad», sobre `mart_commercial`. Importes en pesos colombianos (COP). Ensayo del 2026-12-28, datos sintéticos.*
+*Superset, dashboard «Comercial y rentabilidad», sobre `mart_commercial`. Importes en pesos colombianos (COP). Ensayo del 2026-12-29, datos sintéticos.*
 
 ![Ejecución de dag_build_marts en Airflow, con las tareas prepare_inputs y dbt_build en estado Success](docs/assets/screenshots/airflow_build_marts.png)
 

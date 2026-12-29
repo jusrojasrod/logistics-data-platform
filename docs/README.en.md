@@ -124,23 +124,23 @@ ERP/CRM generator and file loading to `raw`, measured on 2026-11-16 ([full table
 
 ### Project size
 
-Count as of 2026-12-28 on the repository, with `find`, `ls`, `dbt ls --resource-type test` and `pytest --collect-only -q`:
+Count as of 2026-12-29 on the repository, with `find`, `ls`, `dbt ls --resource-type test` and `pytest --collect-only -q`:
 
 | Item | Count |
 |---|---|
 | dbt models in `staging` | 64 |
 | dbt models in `quarantine` | 5 |
 | dbt models in `core` | 21 |
-| dbt models in `marts` | 3 |
-| dbt singular tests (`dbt/tests/`) | 32 |
-| dbt tests (generic and singular) | 337 |
+| dbt models in `marts` | 4 |
+| dbt singular tests (`dbt/tests/`) | 33 |
+| dbt tests (generic and singular) | 346 |
 | Airflow DAGs | 7 |
-| Collected pytest tests | 935 |
+| Collected pytest tests | 965 |
 | ADRs | 5 |
 
 ## Gallery
 
-The Superset and Airflow screenshots are from a rehearsal of 2026-12-28 on GitHub Actions ([run 52405035072](https://github.com/jusrojasrod/logistics-data-platform/actions/runs/52405035072)), later than the one behind the [published measurements](../benchmarks/results/actions_rehearsal.md) (in Spanish). The data is synthetic: its values are not business results.
+The Superset and Airflow screenshots are from two rehearsals on GitHub Actions: «Comercial y rentabilidad», of 2026-12-29 ([run 52435909834](https://github.com/jusrojasrod/logistics-data-platform/actions/runs/52435909834)); «Operación» and Airflow, of 2026-12-28 ([run 52405035072](https://github.com/jusrojasrod/logistics-data-platform/actions/runs/52405035072)). Both are later than the one behind the [published measurements](../benchmarks/results/actions_rehearsal.md) (in Spanish). The data is synthetic: its values are not business results.
 
 ![«Operación» dashboard in Superset: three monthly lines for OTIF, OTD and In Full, and bars of OTIF by customer and by route with the 20 highest values](assets/screenshots/operations_overview.png)
 
@@ -148,7 +148,7 @@ The Superset and Airflow screenshots are from a rehearsal of 2026-12-28 on GitHu
 
 ![«Comercial y rentabilidad» dashboard in Superset: a note on how to read the amounts and eight monthly line charts of revenue, costs, margin, cost per shipment and invoice accuracy](assets/screenshots/commercial_profitability.png)
 
-*Superset, «Comercial y rentabilidad» (commercial and profitability) dashboard, over `mart_commercial`. Amounts in Colombian pesos (COP). Rehearsal of 2026-12-28, synthetic data.*
+*Superset, «Comercial y rentabilidad» (commercial and profitability) dashboard, over `mart_commercial`. Amounts in Colombian pesos (COP). Rehearsal of 2026-12-29, synthetic data.*
 
 ![Run of dag_build_marts in Airflow, with the prepare_inputs and dbt_build tasks in Success state](assets/screenshots/airflow_build_marts.png)
 
