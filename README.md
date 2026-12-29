@@ -135,7 +135,7 @@ Conteo del 2026-12-29 sobre el repositorio, con `find`, `ls`, `dbt ls --resource
 | Tests singulares de dbt (`dbt/tests/`) | 33 |
 | Tests de dbt (genéricos y singulares) | 346 |
 | DAGs de Airflow | 7 |
-| Tests de pytest recogidos | 965 |
+| Tests de pytest recogidos | 1228 |
 | ADRs | 5 |
 
 ## Galería
@@ -162,8 +162,10 @@ Las capturas de Superset y Airflow son de dos ensayos en GitHub Actions: «Comer
 
 | Indicador | Cálculo | Medición |
 |---|---|---|
-| OTIF, OTD, In Full | `mart_operations` y dashboard «Operación» | por medir |
-| Costo por envío, margen bruto | `mart_commercial` y dashboard «Comercial y rentabilidad» | por medir |
+| OTIF | `mart_operations` y dashboard «Operación» | medido el 2026-12-29, con datos sintéticos: 71.01 % de 49 432 envíos cerrados ([detalle](benchmarks/results/data_story.md), [ejecución 52562644799](https://github.com/jusrojasrod/logistics-data-platform/actions/runs/52562644799)) |
+| OTD, In Full | `mart_operations` y dashboard «Operación» | por medir |
+| Costo por envío | `mart_commercial` y dashboard «Comercial y rentabilidad» | medido el 2026-12-29, con datos sintéticos: 2 114 614.04 COP, de enero de 2025 a septiembre de 2026, sobre 42 214 envíos ([detalle](benchmarks/results/data_story.md), [ejecución 52562644799](https://github.com/jusrojasrod/logistics-data-platform/actions/runs/52562644799)) |
+| Margen bruto | `mart_commercial` y dashboard «Comercial y rentabilidad» | por medir |
 | Deadhead y utilización de flota | pendiente | por medir |
 | Calidad del dato (DQ Score) | `mart_data_quality` y dashboard «Calidad y gobierno» | medido en dos ejecuciones distintas, que no indican una mejora: 70.0000 el 2026-12-21 ([detalle](docs/06_quality_rules.md#54-resultados)) y 80 el 2026-12-28 ([ensayo](benchmarks/results/actions_rehearsal.md)), cada una sobre 815 916 filas evaluadas. Tasa de rechazo, aparte: por medir |
 | Rendimiento de consultas | consulta de referencia en `benchmarks/queries/` | por medir |
@@ -208,7 +210,7 @@ Las capturas de Superset y Airflow son de dos ensayos en GitHub Actions: «Comer
 
 - Scorecard de carriers.
 - Benchmark de consultas medido: el [protocolo](docs/09_performance.md) existe, sin tiempos publicados.
-- Mediciones publicadas de OTIF, costos, margen, frescura y tasa de rechazo.
+- Mediciones publicadas de los demás costos, margen, frescura y tasa de rechazo.
 - Borrado por retención en PostgreSQL: hoy `raw` se archiva sin borrar filas.
 - Despliegue en Oracle Cloud y CD. El acceso será privado.
 - Extensión: streaming de telemetría GPS con Redpanda y modelo de predicción de ETA.

@@ -135,7 +135,7 @@ Count as of 2026-12-29 on the repository, with `find`, `ls`, `dbt ls --resource-
 | dbt singular tests (`dbt/tests/`) | 33 |
 | dbt tests (generic and singular) | 346 |
 | Airflow DAGs | 7 |
-| Collected pytest tests | 965 |
+| Collected pytest tests | 1228 |
 | ADRs | 5 |
 
 ## Gallery
@@ -162,8 +162,10 @@ The Superset and Airflow screenshots are from two rehearsals on GitHub Actions: 
 
 | Indicator | Calculation | Measurement |
 |---|---|---|
-| OTIF, OTD, In Full | `mart_operations` and «Operación» dashboard | to be measured |
-| Cost per shipment, gross margin | `mart_commercial` and «Comercial y rentabilidad» dashboard | to be measured |
+| OTIF | `mart_operations` and «Operación» dashboard | measured on 2026-12-29, with synthetic data: 71.01 % of 49 432 closed shipments ([details, in Spanish](../benchmarks/results/data_story.md), [run 52562644799](https://github.com/jusrojasrod/logistics-data-platform/actions/runs/52562644799)) |
+| OTD, In Full | `mart_operations` and «Operación» dashboard | to be measured |
+| Cost per shipment | `mart_commercial` and «Comercial y rentabilidad» dashboard | measured on 2026-12-29, with synthetic data: 2 114 614.04 COP, from January 2025 to September 2026, over 42 214 shipments ([details, in Spanish](../benchmarks/results/data_story.md), [run 52562644799](https://github.com/jusrojasrod/logistics-data-platform/actions/runs/52562644799)) |
+| Gross margin | `mart_commercial` and «Comercial y rentabilidad» dashboard | to be measured |
 | Deadhead and fleet utilization | pending | to be measured |
 | Data quality (DQ Score) | `mart_data_quality` and «Calidad y gobierno» dashboard | measured in two separate runs, which do not indicate an improvement: 70.0000 on 2026-12-21 ([details](06_quality_rules.md#54-resultados)) and 80 on 2026-12-28 ([rehearsal](../benchmarks/results/actions_rehearsal.md)), each over 815 916 evaluated rows. Rejection rate, reported separately: to be measured |
 | Query performance | reference query in `benchmarks/queries/` | to be measured |
@@ -208,7 +210,7 @@ The Superset and Airflow screenshots are from two rehearsals on GitHub Actions: 
 
 - Carrier scorecard.
 - Measured query benchmark: the [protocol](09_performance.md) exists, with no published times.
-- Published measurements of OTIF, costs, margin, freshness and rejection rate.
+- Published measurements of the other costs, margin, freshness and rejection rate.
 - Retention-based deletion in PostgreSQL: today `raw` is archived without deleting rows.
 - Deployment on Oracle Cloud and CD. Access will be private.
 - Extension: GPS telemetry streaming with Redpanda and an ETA prediction model.
