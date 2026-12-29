@@ -7,7 +7,8 @@ Uso, solo en GitHub Actions:
 ``run-dag`` espera a que Airflow registre los DAGs del ensayo, despausa el indicado, lo
 lanza a mano y espera a que termine. No tiene límite propio: lo pone la fase.
 
-``verify`` comprueba las ejecuciones, dbt, los conteos, la calidad y los contenedores.
+``verify`` comprueba las ejecuciones, dbt, los conteos, la calidad y los contenedores. También
+que ``marts.mart_data_quality`` muestre lo guardado en ``meta`` y que BI solo lea la vista.
 Solo escribe ``results.json`` si todo está bien. Los valores se copian tal como están
 en la base, con su fecha; uno nulo figura como «sin dato».
 """
@@ -67,6 +68,7 @@ RUN_RESULTS = ROOT / "dbt" / "target" / "run_results.json"
 DBT_FAILURES = frozenset({"error", "fail", "skipped", "runtime error", "partial success"})
 SCORECARD = "scorecard"
 NO_DATA = "sin dato"
+QUALITY_VIEW = "marts.mart_data_quality"
 POLL_SECONDS = 10
 CALLBACK_SECONDS = 120
 LOG_LINES = 60
@@ -273,6 +275,58 @@ def quality_summary(rows: Sequence[Row], expected_rules: int) -> tuple[Row, list
     return {"score": score, "rules": rules}, problems
 
 
+def expected_result(row: Row) -> str | None:
+    """Resultado que debe mostrar la vista, deducido de ``meta``. El DQ Score no tiene."""
+    if row["rule_id"] == SCORECARD:
+        return None
+    if row["alerted"]:
+        return "No cumple"
+    return "Sin dato" if row["value"] is None else "Cumple"
+
+
+def quality_view_problems(stored: Sequence[Row], shown: Sequence[Row], run_id: str) -> list[str]:
+    """La última medición de la vista es la de este ensayo y coincide con ``meta``."""
+    runs = {row["run_id"] for row in shown}
+    if runs != {run_id}:
+        found = ", ".join(sorted(runs)) or "ninguna"
+        return [f"{QUALITY_VIEW}: la última medición es {found}; se espera {run_id}"]
+
+    def key(row: Row) -> tuple[str, str]:
+        return row["rule_id"], row["dataset_name"]
+
+    problems = [
+        f"{QUALITY_VIEW}: {' en '.join(item)} aparece {times} veces"
+        for item, times in Counter(map(key, shown)).items()
+        if times > 1
+    ]
+    expected = {key(row): {**row, "result": expected_result(row)} for row in stored}
+    visible = {key(row): row for row in shown}
+    for item in sorted(expected.keys() | visible.keys()):
+        name = " en ".join(item)
+        if item not in visible:
+            problems.append(f"{QUALITY_VIEW}: falta {name}")
+        elif item not in expected:
+            problems.append(f"{QUALITY_VIEW}: sobra {name}")
+        else:
+            problems += [
+                f"{QUALITY_VIEW}: {name}, {field} {visible[item][field]}; "
+                f"se espera {expected[item][field]}"
+                for field in ("value", "measured_on", "rows_evaluated", "result")
+                if visible[item][field] != expected[item][field]
+            ]
+    return problems
+
+
+def grant_problems(grants: Row) -> list[str]:
+    """BI lee la vista, pero no las reglas de ``meta``."""
+    problems = []
+    if not grants["reads_view"]:
+        problems.append(f"bi_reader no puede leer {QUALITY_VIEW}")
+    if grants["reads_rules"]:
+        problems.append("bi_reader puede leer meta.dq_rules")
+    return problems
+
+
 def container_problems(items: Sequence[Mapping[str, Any]]) -> list[str]:
     """Contenedores en marcha, sanos, sin reinicios y sin cortes por memoria."""
     problems = []
@@ -333,16 +387,35 @@ def fetch_pipeline_runs(
 
 
 def fetch_quality(run_id: str, run_query: Query = query) -> tuple[list[Row], int]:
+    """Medición guardada en ``meta``. Las alertas de un intento anterior tienen otra hora."""
     rows = run_query(
         "nexora",
         "select r.rule_id, q.rule_name, r.dataset_name, r.value::text as value, "
         "r.rows_evaluated, r.measured_on, q.threshold, exists (select 1 from meta.dq_alerts a "
-        "where a.run_id = r.run_id and a.rule_id = r.rule_id) as alerted "
+        "where a.run_id = r.run_id and a.rule_id = r.rule_id "
+        "and a.dataset_name = r.dataset_name and a.created_at = r.created_at) as alerted "
         "from meta.dq_results r left join meta.dq_rules q on q.rule_id = r.rule_id "
         f"where r.run_id = '{run_id}' order by r.rule_id",
     )
     expected = run_query("nexora", "select count(*) as total from meta.dq_rules")
     return rows, int(expected[0]["total"])
+
+
+def fetch_quality_view(run_query: Query = query) -> list[Row]:
+    """Lo que ve BI: la última medición, según la vista."""
+    return run_query(
+        "nexora",
+        "select run_id, rule_id, dataset_name, value::text as value, rows_evaluated, "
+        f"measured_on, result from {QUALITY_VIEW} where is_latest_measurement order by rule_id",
+    )
+
+
+def fetch_grants(run_query: Query = query) -> Row:
+    return run_query(
+        "nexora",
+        f"select has_table_privilege('bi_reader', '{QUALITY_VIEW}', 'select') as reads_view, "
+        "has_table_privilege('bi_reader', 'meta.dq_rules', 'select') as reads_rules",
+    )[0]
 
 
 def fetch_containers() -> list[Row]:
@@ -383,8 +456,11 @@ def verify(
     }
     problems += count_problems(counts)
 
-    quality, failed = quality_summary(*fetch_quality(run_id, run_query))
+    stored, expected_rules = fetch_quality(run_id, run_query)
+    quality, failed = quality_summary(stored, expected_rules)
     problems += failed
+    problems += quality_view_problems(stored, fetch_quality_view(run_query), run_id)
+    problems += grant_problems(fetch_grants(run_query))
 
     problems += container_problems(fetch_containers())
     problems += memory_problems(read_phases(work_dir))
