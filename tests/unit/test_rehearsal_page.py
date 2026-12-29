@@ -1,4 +1,4 @@
-"""Pruebas de la página del ensayo, con resultados de ejemplo y sin red."""
+"""Pruebas de las dos páginas del ensayo, con resultados de ejemplo y sin red."""
 
 from __future__ import annotations
 
@@ -11,22 +11,30 @@ from typing import Any
 
 import pytest
 
-from scripts.rehearsal import capture, page
+from scripts.rehearsal import capture, page, story, story_page, theme
 from scripts.rehearsal.checks import DAGS, TABLES
 from scripts.rehearsal.page import PageError
 from scripts.rehearsal.phase import LIMITS
 
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
 REPO = "https://github.com/example/platform"
+FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "story_rows.json"
 
 
 def _png(width: int = 1600, height: int = 900) -> bytes:
     return page.PNG_SIGNATURE + struct.pack(">I4sII", 13, b"IHDR", width, height)
 
 
+def _story() -> dict[str, Any]:
+    block, problems = story.build(json.loads(FIXTURE.read_text(encoding="utf-8")))
+    assert problems == []
+    return block
+
+
 def _results() -> dict[str, Any]:
     rule = {"rows_evaluated": 49600, "measured_on": "2026-12-28", "dataset_name": "core"}
     return {
+        "story": _story(),
         "checked_at": "2026-12-28T14:09:44-05:00",
         "commit": COMMIT,
         "run_id": "7",
@@ -129,10 +137,30 @@ def _write(tmp_path: Path, change: Change = lambda *_: None) -> Path:
     return site
 
 
+def _build(tmp_path: Path) -> dict[str, str]:
+    pages = page.build(REPO, tmp_path)
+    return {name: path.read_text(encoding="utf-8") for name, path in pages.items()}
+
+
+def _old_pages(site: Path) -> None:
+    for name in page.ALLOWED:
+        (site / name).write_text("anterior", encoding="utf-8")
+
+
+def _no_pages(site: Path) -> bool:
+    return not list(site.glob("*.html"))
+
+
 @pytest.fixture
-def html(tmp_path: Path) -> str:
+def pages(tmp_path: Path) -> dict[str, str]:
     _write(tmp_path)
-    return page.build(REPO, tmp_path).read_text(encoding="utf-8")
+    return _build(tmp_path)
+
+
+@pytest.fixture
+def html(pages: dict[str, str]) -> str:
+    """La página con la prueba técnica."""
+    return pages[page.TECHNICAL]
 
 
 def test_page_uses_the_files_that_are_captured() -> None:
@@ -142,6 +170,7 @@ def test_page_uses_the_files_that_are_captured() -> None:
         for name in names
     ]
     assert list(page.IMAGES) == [*dashboards, capture.AIRFLOW_FILE]
+    assert set(story_page.IMAGES) < set(page.IMAGES)
     assert set(page.PHASES) == set(LIMITS) - {"page"}
 
 
@@ -197,12 +226,52 @@ def test_text_is_escaped(tmp_path: Path) -> None:
         captures["images"][0]["title"] = '"><img src=x onerror=alert(1)>'
 
     _write(tmp_path, change)
-    html = page.build(REPO, tmp_path).read_text(encoding="utf-8")
+    html = _build(tmp_path)[page.TECHNICAL]
 
     assert "&lt;script src=&quot;//x&quot;&gt;" in html
     assert "<code>shipment_id</code> no nulo y &lt;único&gt;" in html
     assert "<script" not in html
     assert html.count("<img ") == len(page.IMAGES)
+
+
+SECTIONS = [
+    "En resumen",
+    "Capturas",
+    "Recorrido de los datos",
+    "Transformaciones con dbt",
+    "Calidad de los datos",
+    "Tiempo, disco y memoria",
+]
+
+
+def test_technical_page_keeps_all_its_sections(html: str) -> None:
+    assert re.findall(r"<h2>([^<]+)</h2>", html) == SECTIONS
+    assert re.findall(r"<h3>([^<]+)</h3>", html)[len(page.IMAGES) :] == [
+        "Filas al terminar",
+        "Avisos",
+        "Memoria por contenedor",
+    ]
+
+
+def test_pages_link_to_each_other(pages: dict[str, str]) -> None:
+    assert list(pages) == ["index.html", "rehearsal.html"]
+    assert '<a class="btn" href="rehearsal.html">' in pages["index.html"]
+    assert '<a href="index.html">Volver a la historia</a>' in pages["rehearsal.html"]
+    # Un solo título principal en cada una.
+    assert [html.count("<h1>") for html in pages.values()] == [1, 1]
+
+
+def test_both_pages_share_the_base_style_and_its_palette(pages: dict[str, str]) -> None:
+    for html in pages.values():
+        style = html.split("<style>")[1].split("</style>")[0]
+        assert style.startswith(theme.STYLE)
+        assert not re.search(r"#[0-9a-fA-F]{3,8}\b", style.removeprefix(theme.STYLE))
+        assert set(re.findall(r"var\(--([\w-]+)\)", style)) <= set(theme.PALETTE)
+
+
+def test_story_uses_its_own_captures(pages: dict[str, str]) -> None:
+    assert re.findall(r'src="([^"]+)"', pages["index.html"]) == list(story_page.IMAGES)
+    assert re.findall(r'href="(#[^"]+)"', pages["index.html"]) == ["#m1", "#m2", "#m3", "#m4"]
 
 
 def test_page_has_no_external_resources_and_adapts_to_mobile(html: str) -> None:
@@ -226,9 +295,101 @@ def test_page_has_no_external_resources_and_adapts_to_mobile(html: str) -> None:
     ],
 )
 def test_check_rejects_foreign_content(html: str, extra: str) -> None:
-    page.check_html(html, REPO)
+    page.check_html(html, REPO, page.TECHNICAL)
     with pytest.raises(PageError):
-        page.check_html(html + extra, REPO)
+        page.check_html(html + extra, REPO, page.TECHNICAL)
+
+
+@pytest.mark.parametrize("name", list(page.ALLOWED))
+@pytest.mark.parametrize(
+    ("extra", "message"),
+    [
+        ('<a href="other.html">x</a>', "enlace no previsto: other.html"),
+        ('<a href="#m9">x</a>', "enlace no previsto: #m9"),
+        ('<a href="https://github.com/example/platform-2/x">x</a>', "enlace no previsto"),
+        ('<a href="javascript:x()">x</a>', "enlace no previsto"),
+        ('<p onclick="x()">x</p>', "ejecuta código en onclick"),
+        ("<p ONCLICK=x()>x</p>", "ejecuta código en onclick"),
+        ('<img src="operations-overview.png">', "no usa exactamente sus capturas"),
+        ('<svg><image href="#m1"/></svg>', "carga recursos o código"),
+        ('<svg><use href="#m1"/></svg>', "carga recursos o código"),
+        ("<svg><foreignObject></foreignObject></svg>", "carga recursos o código"),
+        ('<p style="background: url(x)">x</p>', "carga recursos o código"),
+    ],
+)
+def test_check_rejects_what_is_not_expected(
+    pages: dict[str, str], name: str, extra: str, message: str
+) -> None:
+    with pytest.raises(PageError, match=re.escape(message)):
+        page.check_html(pages[name] + extra, REPO, name)
+
+
+def test_each_page_has_its_own_list(pages: dict[str, str]) -> None:
+    index, technical = pages["index.html"], pages["rehearsal.html"]
+    # La captura de Airflow y la de «Mi operación» solo están en la técnica.
+    with pytest.raises(PageError, match="no usa exactamente sus capturas"):
+        page.check_html(index + '<img src="my-operations.png">', REPO, "index.html")
+    with pytest.raises(PageError, match="enlace no previsto: my-operations.png"):
+        page.check_html(index + '<a href="my-operations.png">x</a>', REPO, "index.html")
+    with pytest.raises(PageError, match="enlace no previsto: index.html"):
+        page.check_html(index + '<a href="index.html">x</a>', REPO, "index.html")
+    with pytest.raises(PageError, match="enlace no previsto: rehearsal.html"):
+        page.check_html(technical + '<a href="rehearsal.html">x</a>', REPO, "rehearsal.html")
+
+
+def test_anchor_needs_its_target(pages: dict[str, str]) -> None:
+    broken = pages["index.html"].replace('id="m3"', 'id="m5"')
+    with pytest.raises(PageError, match="enlaza a #m3, que no existe"):
+        page.check_html(broken, REPO, "index.html")
+
+
+def test_false_headline_leaves_no_page(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def change(results: dict[str, Any], *_: object) -> None:
+        # El bloque guardado sigue diciendo que todo se cumple.
+        results["story"]["messages"]["M4"]["series"][3]["with_cost"] = 1000
+
+    monkeypatch.setenv("GITHUB_REPOSITORY", "example/platform")
+    site = _write(tmp_path, change)
+    _old_pages(site)
+
+    assert page.main([], work_dir=tmp_path) == 1
+    assert _no_pages(site)
+    error = capsys.readouterr().err
+    assert "la historia no se cumple" in error
+    assert "M4 coverage: 46,95 % de los envíos de 2025-04 tiene costo" in error
+
+
+@pytest.mark.parametrize("module", ["story", "technical"])
+def test_a_page_that_fails_leaves_none(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, module: str
+) -> None:
+    site = _write(tmp_path)
+    _old_pages(site)
+    target = story_page if module == "story" else page
+    monkeypatch.setattr(target, "render", lambda *_, **__: "<script>x()</script>")
+
+    with pytest.raises(PageError):
+        page.build(REPO, tmp_path)
+    assert _no_pages(site)
+
+
+def test_write_error_in_the_second_leaves_none(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    site = _write(tmp_path)
+    original = Path.write_text
+
+    def write_text(self: Path, *args: Any, **options: Any) -> int:
+        if self.name == page.TECHNICAL:
+            raise OSError("disco lleno")
+        return original(self, *args, **options)
+
+    monkeypatch.setattr(Path, "write_text", write_text)
+    with pytest.raises(OSError, match="disco lleno"):
+        page.build(REPO, tmp_path)
+    assert _no_pages(site)
 
 
 MISSING: dict[str, Change] = {
@@ -252,6 +413,10 @@ MISSING: dict[str, Change] = {
     "disco": lambda r, p, c: p[0].update(disks={}),
     "captura-registro": lambda r, p, c: c["images"].pop(),
     "chrome": lambda r, p, c: c.update(chrome=""),
+    "historia": lambda r, p, c: r.pop("story"),
+    "historia-vacia": lambda r, p, c: r.update(story={}),
+    "historia-serie": lambda r, p, c: r["story"]["messages"]["M4"]["series"].pop(),
+    "historia-dato": lambda r, p, c: r["story"]["messages"]["M1"]["values"].update(late=None),
     "otro-ensayo": lambda r, p, c: c.update(run_id="rehearsal_8_1"),
 }
 
@@ -262,10 +427,10 @@ def test_missing_data_leaves_no_page(
 ) -> None:
     monkeypatch.setenv("GITHUB_REPOSITORY", "example/platform")
     site = _write(tmp_path, change)
-    (site / "index.html").write_text("anterior", encoding="utf-8")
+    _old_pages(site)
 
     assert page.main([], work_dir=tmp_path) == 1
-    assert not (site / "index.html").exists()
+    assert _no_pages(site)
 
 
 @pytest.mark.parametrize(
@@ -276,10 +441,11 @@ def test_missing_file_leaves_no_page(
 ) -> None:
     monkeypatch.setenv("GITHUB_REPOSITORY", "example/platform")
     site = _write(tmp_path)
+    _old_pages(site)
     (tmp_path / name).unlink()
 
     assert page.main([], work_dir=tmp_path) == 1
-    assert not (site / "index.html").exists()
+    assert _no_pages(site)
 
 
 @pytest.mark.parametrize("content", [b"", b"<html>no es una imagen de verdad</html>"])
@@ -288,7 +454,7 @@ def test_invalid_image_leaves_no_page(tmp_path: Path, content: bytes) -> None:
     (site / "data-quality.png").write_bytes(content)
     with pytest.raises(PageError, match="no es una imagen PNG"):
         page.build(REPO, tmp_path)
-    assert not (site / "index.html").exists()
+    assert _no_pages(site)
 
 
 def test_unlisted_file_is_rejected(tmp_path: Path) -> None:
@@ -296,7 +462,7 @@ def test_unlisted_file_is_rejected(tmp_path: Path) -> None:
     (site / "images.log").write_text("registro", encoding="utf-8")
     with pytest.raises(PageError, match="images.log"):
         page.build(REPO, tmp_path)
-    assert not (site / "index.html").exists()
+    assert _no_pages(site)
 
 
 def test_repository_comes_from_github(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -307,7 +473,8 @@ def test_repository_comes_from_github(monkeypatch: pytest.MonkeyPatch, tmp_path:
     monkeypatch.delenv("GITHUB_SERVER_URL", raising=False)
     monkeypatch.setenv("GITHUB_REPOSITORY", "example/platform")
     assert page.main([], work_dir=tmp_path) == 0
-    assert REPO in (tmp_path / "site" / "index.html").read_text(encoding="utf-8")
+    for name in page.ALLOWED:
+        assert REPO in (tmp_path / "site" / name).read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize(
@@ -354,7 +521,7 @@ def test_a_failed_rule_never_looks_met(tmp_path: Path) -> None:
         count.update(value="0.0001", threshold="0", rows_evaluated=700, alerted=True)
 
     _write(tmp_path, change)
-    html = page.build(REPO, tmp_path).read_text(encoding="utf-8")
+    html = _build(tmp_path)[page.TECHNICAL]
 
     cells = r'<td class="number">([^<]*)</td>'
     rows = re.findall(rf"{cells}{cells}<td><span class=\"bad\">no cumple</span>", html)

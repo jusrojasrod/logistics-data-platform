@@ -1,13 +1,15 @@
-"""Genera la página estática con los resultados y las capturas del ensayo.
+"""Genera las dos páginas estáticas del ensayo: la historia de los datos y la prueba técnica.
 
 Uso:
     python -m scripts.rehearsal.page
 
-Lee ``results.json``, ``phases.jsonl`` y ``captures.json`` y escribe ``index.html`` junto
-a las capturas, en ``site/``. No calcula indicadores: muestra los valores del ensayo, también
-los avisos de dbt y las reglas que no cumplen su umbral.
+Lee ``results.json``, ``phases.jsonl`` y ``captures.json`` y escribe ``index.html``, con la
+historia, y ``rehearsal.html``, con la prueba técnica, junto a las capturas, en ``site/``. No
+calcula indicadores: muestra los valores del ensayo, también los avisos de dbt y las reglas que
+no cumplen su umbral.
 
-Si falta un dato, una captura o una comprobación, sale con 1 y no deja ``index.html``.
+Si falta un dato, una captura o una comprobación, o si un titular de la historia no se cumple,
+sale con 1 y no deja ninguna de las dos páginas.
 """
 
 from __future__ import annotations
@@ -21,13 +23,16 @@ from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, datetime
 from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 from html import escape
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 
+from scripts.rehearsal import story, story_page, theme
 from scripts.rehearsal.checks import DAGS, DBT_FAILURES, NO_DATA, TABLES
 from scripts.rehearsal.phase import LIMITS, WORK_DIR, container_peaks, read_phases
 
 INDEX = "index.html"
+TECHNICAL = "rehearsal.html"
 IMAGES: tuple[str, ...] = (
     "operations-overview.png",
     "commercial-profitability.png",
@@ -55,38 +60,51 @@ STATUSES: dict[str, str] = {
 }
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
+# Capturas y enlaces internos que admite cada página.
+ALLOWED: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
+    INDEX: (story_page.IMAGES, (TECHNICAL, "#m1", "#m2", "#m3", "#m4")),
+    TECHNICAL: (IMAGES, (INDEX, "#calidad")),
+}
+
 STYLE = """
-:root { color-scheme: light; --ink: #1d2733; --muted: #5a6877; --line: #d8dfe6; --accent: #0b5c7a; }
-* { box-sizing: border-box; }
-body { margin: 0; color: var(--ink); background: #f4f6f8; line-height: 1.55;
-  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-main { max-width: 68rem; margin: 0 auto; padding: 1.5rem 1rem 3rem; }
-h1 { font-size: 1.7rem; line-height: 1.25; margin: 0 0 .75rem; }
-h2 { font-size: 1.25rem; margin: 0 0 .5rem; }
-h3 { font-size: 1rem; margin: 1.5rem 0 .25rem; }
-section { background: #fff; border: 1px solid var(--line); border-radius: .5rem;
-  padding: 1.1rem; margin-top: 1rem; }
-p { margin: .5rem 0; max-width: 48rem; }
-a { color: var(--accent); }
+.hero { padding: 28px 0 40px; }
+.hero h1 { font-size: clamp(28px, 4vw, 42px); }
+.back { margin: 0 0 24px; }
+main { padding-bottom: 48px; }
+h2 { font-size: clamp(23px, 2.6vw, 29px); line-height: 1.25; margin: 0 0 12px; }
+h3 { font-size: 16px; margin: 28px 0 4px; }
+section { padding: 40px 0; border-bottom: 1px solid var(--line); }
+section:last-child { border-bottom: 0; }
+p { margin: 8px 0; max-width: 46em; }
 code { font-size: .9em; overflow-wrap: anywhere; }
-.notice { border-left: .35rem solid #b45309; background: #fff8eb; }
-.muted { color: var(--muted); font-size: .9rem; }
+.notice { margin-top: 32px; padding: 14px 18px; border: 0; border-radius: 6px;
+  border-left: 6px solid var(--notice-line); background: var(--notice); }
+.muted { color: var(--muted); font-size: 15px; }
 .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
-  gap: .75rem 1.5rem; margin: 1rem 0 0; }
-.facts dt { color: var(--muted); font-size: .85rem; }
+  gap: 12px 24px; margin: 16px 0 0; }
+.facts dt { color: var(--muted); font-size: 14px; }
 .facts dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.bad, .unknown { white-space: nowrap; }
 .scroll { overflow-x: auto; }
-table { border-collapse: collapse; width: 100%; font-size: .92rem; }
-th, td { text-align: left; vertical-align: top; padding: .45rem .7rem .45rem 0;
-  border-bottom: 1px solid var(--line); }
+table { width: 100%; margin-top: 12px; font-size: 15px; }
+th, td { padding: 7px 14px 7px 0; text-align: left; vertical-align: top; }
 th { color: var(--muted); font-weight: 600; }
 td:first-child { min-width: 11rem; }
-.number { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.bad { color: #a4260f; font-weight: 600; }
-.unknown { color: #7a5200; font-weight: 600; }
-figure { margin: 1.25rem 0 0; }
-figcaption { margin-bottom: .4rem; }
-img { display: block; width: 100%; height: auto; border: 1px solid var(--line); }
+.number { text-align: right; white-space: nowrap; }
+.bad { color: var(--bad); font-weight: 600; }
+.unknown { color: var(--unknown); font-weight: 600; }
+figure { margin: 24px 0 0; }
+figcaption { margin-bottom: 8px; }
+img { display: block; width: 100%; height: auto; border: 1px solid var(--frame);
+  border-radius: 6px; }
+@media print {
+  section { padding: 20px 0; }
+  .hero { padding: 0; }
+  /* En papel no hay desplazamiento: las tablas tienen que caber enteras. */
+  .scroll { overflow: visible; }
+  table { font-size: 12px; }
+  th.number { white-space: normal; }
+}
 """
 
 
@@ -247,8 +265,11 @@ def _read_images(site: Path, captures: Mapping[str, Any], run_id: str) -> dict[s
 def _header(results: Mapping[str, Any], phases: Sequence[Mapping[str, Any]], repo: str) -> str:
     commit, run_id = results["commit"], results["run_id"]
     total = sum(phase["seconds"] for phase in phases)
-    return f"""<header>
+    return f"""<header class="hero"><div class="w">
+<p class="back"><a href="{INDEX}">Volver a la historia</a></p>
 <h1>Ensayo de la plataforma de datos de Nexora</h1>
+</div></header>
+<main class="w">
 <section class="notice">
 <p>Nexora es una <strong>empresa ficticia</strong> y aquí solo hay
 <strong>datos sintéticos</strong>. Esto es un
@@ -260,8 +281,7 @@ una máquina temporal de GitHub Actions, que se destruye al terminar.</p>
 <div><dt>Ejecución</dt><dd><a href="{text(repo)}/actions/runs/{run_id}">{run_id}</a></dd></div>
 <div><dt>Suma de las fases medidas</dt><dd>{duration(total)}</dd></div>
 </dl>
-</section>
-</header>"""
+</section>"""
 
 
 def rule_result(rule: Mapping[str, Any]) -> str:
@@ -434,7 +454,7 @@ def render(
     chrome: str,
     repo: str,
 ) -> str:
-    """HTML completo de la página."""
+    """HTML completo de la prueba técnica."""
     sections = "\n".join(
         (
             _findings(results),
@@ -451,10 +471,9 @@ def render(
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Ensayo de la plataforma de datos de Nexora</title>
-<style>{STYLE}</style>
+<style>{theme.STYLE}{STYLE}</style>
 </head>
 <body>
-<main>
 {_header(results, phases, repo)}
 {sections}
 </main>
@@ -463,18 +482,47 @@ def render(
 """
 
 
-def check_html(html: str, repo: str) -> None:
-    """Solo admite las imágenes de la lista, enlaces al repositorio y ninguna ruta local."""
+class _Attributes(HTMLParser):
+    """Atributos de todas las etiquetas, con su valor ya sin escapar."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.found: list[tuple[str, str]] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self.found += [(name, value or "") for name, value in attrs]
+
+    def values(self, *names: str) -> list[str]:
+        return [value for name, value in self.found if name in names]
+
+
+def check_html(html: str, repo: str, name: str) -> None:
+    """Solo admite las capturas y los enlaces de esa página, sin código ni rutas locales."""
+    images, internal = ALLOWED[name]
     if "/home/" in html:
-        raise PageError("la página contiene una ruta local")
-    if re.search(r"<(script|link|iframe|object|embed|base)\b|@import|url\(", html, re.I):
-        raise PageError("la página carga recursos o código")
-    sources = re.findall(r'\bsrc="([^"]*)"', html)
-    if sorted(sources) != sorted(IMAGES):
-        raise PageError("la página no usa exactamente las capturas de la lista")
-    for link in re.findall(r'\bhref="([^"]*)"', html):
-        if link not in (*IMAGES, "#calidad") and not link.startswith(f"{escape(repo)}/"):
-            raise PageError(f"enlace no previsto: {link}")
+        raise PageError(f"{name} contiene una ruta local")
+    forbidden = "script|link|iframe|object|embed|base|foreignObject|image|use"
+    if re.search(rf"<({forbidden})\b|@import|url\(", html, re.I):
+        raise PageError(f"{name} carga recursos o código")
+    attributes = _Attributes()
+    attributes.feed(html)
+    attributes.close()
+    if events := sorted({key for key, _ in attributes.found if key.startswith("on")}):
+        raise PageError(f"{name} ejecuta código en {', '.join(events)}")
+    if sorted(attributes.values("src")) != sorted(images):
+        raise PageError(f"{name} no usa exactamente sus capturas")
+    anchors = {f"#{value}" for value in attributes.values("id")}
+    for link in attributes.values("href", "xlink:href"):
+        if link not in (*images, *internal) and not link.startswith(f"{repo}/"):
+            raise PageError(f"{name} tiene un enlace no previsto: {link}")
+        if link.startswith("#") and link not in anchors:
+            raise PageError(f"{name} enlaza a {link}, que no existe")
+
+
+def _check_story(results: Mapping[str, Any]) -> None:
+    """Repite las condiciones sobre el bloque guardado: un titular falso no se publica."""
+    if problems := story.verdict(results["story"]):
+        raise PageError("\n".join(("la historia no se cumple", *problems)))
 
 
 def repository_url() -> str:
@@ -486,34 +534,57 @@ def repository_url() -> str:
     return f"{server}/{name}"
 
 
-def build(repo: str, work_dir: Path = WORK_DIR) -> Path:
-    """Comprueba los datos y escribe la página; si algo falla, no queda ninguna."""
+def _write(site: Path, pages: Mapping[str, str]) -> None:
+    """Escribe todas las páginas o ninguna."""
+    try:
+        for name, html in pages.items():
+            (site / name).write_text(html, encoding="utf-8")
+    except OSError:
+        for name in pages:
+            (site / name).unlink(missing_ok=True)
+        raise
+
+
+def build(repo: str, work_dir: Path = WORK_DIR) -> dict[str, Path]:
+    """Comprueba los datos y escribe las dos páginas; si algo falla, no queda ninguna."""
     site = work_dir / "site"
-    target = site / INDEX
-    target.unlink(missing_ok=True)
+    for name in ALLOWED:
+        (site / name).unlink(missing_ok=True)
     try:
         results = _load(work_dir / "results.json")
         _check_results(results)
+        _check_story(results)
         phases = [phase for phase in read_phases(work_dir) if phase["phase"] != "page"]
         _check_phases(phases)
         captures = _load(work_dir / "captures.json")
         images = _read_images(site, captures, results["run_id"])
-        html = render(results, phases, images, captures["chrome"], repo)
+        pages = {
+            INDEX: story_page.render(
+                results,
+                images,
+                [rule_result(rule) for rule in results["quality"]["rules"]],
+                moment=utc(results["checked_at"]),
+                repo=repo,
+                technical=TECHNICAL,
+            ),
+            TECHNICAL: render(results, phases, images, captures["chrome"], repo),
+        }
     except (KeyError, TypeError, ValueError, AttributeError, ArithmeticError) as error:
         raise PageError(f"falta un dato o no es válido: {error!r}") from error
-    check_html(html, repo)
-    target.write_text(html, encoding="utf-8")
-    return target
+    for name, html in pages.items():
+        check_html(html, repo, name)
+    _write(site, pages)
+    return {name: site / name for name in pages}
 
 
 def main(argv: Sequence[str] | None = None, *, work_dir: Path = WORK_DIR) -> int:
-    argparse.ArgumentParser(description="Genera la página del ensayo").parse_args(argv)
+    argparse.ArgumentParser(description="Genera las páginas del ensayo").parse_args(argv)
     try:
-        target = build(repository_url(), work_dir)
+        pages = build(repository_url(), work_dir)
     except (PageError, OSError) as error:
         print(f"page: {error}", file=sys.stderr)
         return 1
-    print(f"page: {target.name} con {len(IMAGES)} capturas")
+    print(f"page: {' y '.join(pages)} con {len(IMAGES)} capturas")
     return 0
 
 
