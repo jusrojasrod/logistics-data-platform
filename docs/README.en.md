@@ -15,7 +15,7 @@ Analytics and data governance platform for a logistics operation: ingestion of t
 
 > **Notice:** Nexora Logística is a fictitious company created for this project. All data is synthetic. No information from real companies or people is used.
 
-**[See the results page](https://jusrojasrod.github.io/logistics-data-platform/)** (in Spanish): measurements and screenshots of a one-off rehearsal, with synthetic data. It is not a running service.
+**[See what the data says](https://jusrojasrod.github.io/logistics-data-platform/)** (in Spanish): one page with the data story and another with the technical evidence, from a one-off rehearsal with synthetic data. It is not a running service.
 
 ![«Operación» dashboard in Superset: three monthly lines for OTIF, OTD and In Full, and bars of OTIF by customer and by route with the 20 highest values](assets/screenshots/operations_overview.png)
 
@@ -98,7 +98,7 @@ Solid lines work today; dotted lines are extensions not yet in `main`; for Power
 - **Seven DAGs.** The six above are paused on creation and record every run in `meta.pipeline_runs`; the seventh, [`dag_smoke`](../airflow/dags/dag_smoke.py), only checks the environment.
 - **BI.** Four dashboards in Superset with 21 charts: [«Operación»](../dashboards/superset/dashboards/operations_overview.yaml) (operations), [«Comercial y rentabilidad»](../dashboards/superset/dashboards/commercial_profitability.yaml) (commercial and profitability), [«Calidad y gobierno»](../dashboards/superset/dashboards/data_quality.yaml) (quality and governance) and [«Mi operación»](../dashboards/superset/dashboards/my_operations.yaml) (my operation). [Five roles](../dashboards/superset/roles.yaml) decide who sees each one, and [one RLS rule](../dashboards/superset/rls/carrier_external.yaml) limits each carrier to its own shipments. Everything is versioned as YAML, imported with `make import-superset` ([`import_superset.sh`](../scripts/import_superset.sh)) and read over a read-only connection. «Calidad y gobierno» shows the DQ Score of the latest measurement, with its day and evaluated rows, and the rules that are not met or have no data. Dashboard labels, like the documents in `docs/`, are in Spanish.
 - **CI and structure.** GitHub Actions runs ruff, black, pytest, `dbt parse` and the structure check ([`ci.yml`](../.github/workflows/ci.yml)); a second workflow ([`structure-guard.yml`](../.github/workflows/structure-guard.yml)) enforces the path allowlist of [`verify_structure.py`](../scripts/verify_structure.py). sqlfluff runs locally with `make lint` and in pre-commit.
-- **Rehearsal on GitHub Actions.** The [`platform-rehearsal.yml`](../.github/workflows/platform-rehearsal.yml) workflow, started only by hand, brings the platform up from scratch on a temporary machine, runs the ingestion, dbt and the quality measurement with Airflow, and prepares a static page with the measurements and screenshots of Superset and Airflow. **It is a one-off rehearsal, not production or continuous operation:** the machine is destroyed at the end and no service stays up. The rehearsal of 2026-12-28 behind the [published measurements](../benchmarks/results/actions_rehearsal.md) (in Spanish) finished without errors, with 12 dbt warnings and 4 of 17 quality rules below their threshold and another without data. The [public page](https://jusrojasrod.github.io/logistics-data-platform/) only changes when the publication of a rehearsal is approved. How to start and approve it: [runbook, §2.2, in Spanish](07_runbook.md#22-ensayo-en-github-actions).
+- **Rehearsal on GitHub Actions.** The [`platform-rehearsal.yml`](../.github/workflows/platform-rehearsal.yml) workflow, started only by hand, brings the platform up from scratch on a temporary machine, runs the ingestion, dbt and the quality measurement with Airflow, and prepares two static pages: one with the data story and another with the technical evidence, with the measurements and screenshots of Superset and Airflow. **It is a one-off rehearsal, not production or continuous operation:** the machine is destroyed at the end and no service stays up. The rehearsal of 2026-12-28 behind the [published measurements](../benchmarks/results/actions_rehearsal.md) (in Spanish) finished without errors, with 12 dbt warnings and 4 of 17 quality rules below their threshold and another without data. The [public page](https://jusrojasrod.github.io/logistics-data-platform/) only changes when the publication of a rehearsal is approved. How to start and approve it: [runbook, §2.2, in Spanish](07_runbook.md#22-ensayo-en-github-actions).
 - **Measurements.** Time, memory and disk of the generator and the batch ingestion, in [`tms_generator_scale.md`](../benchmarks/results/tms_generator_scale.md) and [`erp_crm_generator_scale.md`](../benchmarks/results/erp_crm_generator_scale.md).
 
 ## Measured results
@@ -135,7 +135,7 @@ Count as of 2026-12-29 on the repository, with `find`, `ls`, `dbt ls --resource-
 | dbt singular tests (`dbt/tests/`) | 33 |
 | dbt tests (generic and singular) | 346 |
 | Airflow DAGs | 7 |
-| Collected pytest tests | 965 |
+| Collected pytest tests | 1228 |
 | ADRs | 5 |
 
 ## Gallery
@@ -162,8 +162,10 @@ The Superset and Airflow screenshots are from two rehearsals on GitHub Actions: 
 
 | Indicator | Calculation | Measurement |
 |---|---|---|
-| OTIF, OTD, In Full | `mart_operations` and «Operación» dashboard | to be measured |
-| Cost per shipment, gross margin | `mart_commercial` and «Comercial y rentabilidad» dashboard | to be measured |
+| OTIF | `mart_operations` and «Operación» dashboard | measured on 2026-12-29, with synthetic data: 71.01 % of 49 432 closed shipments ([details, in Spanish](../benchmarks/results/data_story.md), [run 52562644799](https://github.com/jusrojasrod/logistics-data-platform/actions/runs/52562644799)) |
+| OTD, In Full | `mart_operations` and «Operación» dashboard | to be measured |
+| Cost per shipment | `mart_commercial` and «Comercial y rentabilidad» dashboard | measured on 2026-12-29, with synthetic data: 2 114 614.04 COP, from January 2025 to September 2026, over 42 214 shipments ([details, in Spanish](../benchmarks/results/data_story.md), [run 52562644799](https://github.com/jusrojasrod/logistics-data-platform/actions/runs/52562644799)) |
+| Gross margin | `mart_commercial` and «Comercial y rentabilidad» dashboard | to be measured |
 | Deadhead and fleet utilization | pending | to be measured |
 | Data quality (DQ Score) | `mart_data_quality` and «Calidad y gobierno» dashboard | measured in two separate runs, which do not indicate an improvement: 70.0000 on 2026-12-21 ([details](06_quality_rules.md#54-resultados)) and 80 on 2026-12-28 ([rehearsal](../benchmarks/results/actions_rehearsal.md)), each over 815 916 evaluated rows. Rejection rate, reported separately: to be measured |
 | Query performance | reference query in `benchmarks/queries/` | to be measured |
@@ -208,7 +210,7 @@ The Superset and Airflow screenshots are from two rehearsals on GitHub Actions: 
 
 - Carrier scorecard.
 - Measured query benchmark: the [protocol](09_performance.md) exists, with no published times.
-- Published measurements of OTIF, costs, margin, freshness and rejection rate.
+- Published measurements of the other costs, margin, freshness and rejection rate.
 - Retention-based deletion in PostgreSQL: today `raw` is archived without deleting rows.
 - Deployment on Oracle Cloud and CD. Access will be private.
 - Extension: GPS telemetry streaming with Redpanda and an ETA prediction model.

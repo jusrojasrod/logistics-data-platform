@@ -9,10 +9,11 @@ from typing import Any
 
 import pytest
 
-from scripts.rehearsal import checks
+from scripts.rehearsal import checks, story
 from scripts.rehearsal.checks import CheckError
 
 RUN = "rehearsal_7_1"
+STORY_ROWS = Path(__file__).resolve().parents[1] / "fixtures" / "story_rows.json"
 Handler = Callable[[str, str], list[dict[str, Any]]]
 
 
@@ -215,6 +216,10 @@ def test_import_error_stops_before_triggering(monkeypatch: pytest.MonkeyPatch) -
         checks.run_dag("dag_ingest_batch", RUN, _airflow_queries([], errors), lambda _: None)
 
 
+def _story_rows() -> dict[str, list[dict[str, Any]]]:
+    return json.loads(STORY_ROWS.read_text(encoding="utf-8"))
+
+
 def _verify(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -225,7 +230,14 @@ def _verify(
     stored: list[dict[str, Any]] | None = None,
     reads_view: bool = True,
     reads_rules: bool = False,
+    told: dict[str, list[dict[str, Any]]] | None = None,
 ) -> list[str]:
+    told = told or _story_rows()
+
+    def run_story(database: str, statement: str) -> list[dict[str, Any]]:
+        assert database == "nexora"
+        return told[next(name for name, text in story.QUERIES.items() if text == statement)]
+
     def run_query(database: str, statement: str) -> list[dict[str, Any]]:
         if "from dag_run" in statement or "meta.pipeline_runs" in statement:
             return _dag_runs()
@@ -249,13 +261,16 @@ def _verify(
     return checks.verify(
         RUN,
         run_query=run_query,
+        run_story=run_story,
         sleep=lambda _: None,
         run_results=run_results,
         work_dir=tmp_path,
     )
 
 
-def test_verify_writes_the_results(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_verify_writes_the_results(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     assert _verify(monkeypatch, tmp_path) == []
 
     results = json.loads((tmp_path / "results.json").read_text(encoding="utf-8"))
@@ -263,6 +278,14 @@ def test_verify_writes_the_results(monkeypatch: pytest.MonkeyPatch, tmp_path: Pa
     assert [row["dag_id"] for row in results["dags"]] == list(checks.DAGS)
     assert results["counts"]["core.fact_shipments"] == 5
     assert results["quality"]["score"]["value"] == "97.5"
+    assert results["story"] == story.build(_story_rows())[0]
+    assert story.verdict(results["story"]) == []
+    assert [
+        line for line in capsys.readouterr().out.splitlines() if line.startswith("story: ")
+    ] == [
+        "story: OP-01 OTIF 71.01 % (35104 de 49432 envíos cerrados)",
+        "story: FI-07 costo por envío 2114614.04 COP (42214 envíos, 2025-01 a 2026-09)",
+    ]
 
 
 def test_verify_leaves_no_results_when_something_fails(
@@ -274,6 +297,56 @@ def test_verify_leaves_no_results_when_something_fails(
 
     assert len(problems) == len(checks.TABLES) + 1
     assert not (tmp_path / "results.json").exists()
+
+
+def _broken_story(name: str) -> dict[str, list[dict[str, Any]]]:
+    rows = _story_rows()
+    if name == "incumplida":
+        rows["cost_months"][7]["with_cost"] = 1
+    else:
+        rows["january_settled"] = []
+    return rows
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [("incumplida", "M4 coverage: "), ("sin datos", "M4 january_settled: sin filas")],
+)
+def test_verify_leaves_no_results_when_a_headline_fails(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    name: str,
+    expected: str,
+) -> None:
+    (tmp_path / "results.json").write_text("{}", encoding="utf-8")
+
+    problems = _verify(monkeypatch, tmp_path, told=_broken_story(name))
+
+    assert len(problems) == 1
+    assert problems[0].startswith(expected)
+    assert not (tmp_path / "results.json").exists()
+    assert "story: " not in capsys.readouterr().out
+
+
+def test_only_the_story_reads_with_the_quality_role(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = []
+
+    def docker(*args: str) -> str:
+        calls.append(args)
+        return '[{"n": 1}]'
+
+    monkeypatch.setattr(checks, "docker", docker)
+    assert checks.query("nexora", "select 1 as n") == [{"n": 1}]
+    assert checks.story_query("nexora", "select 1 as n") == [{"n": 1}]
+
+    wrapped = "select coalesce(json_agg(row_to_json(q)), '[]') from (select 1 as n) q"
+    options = ("-d", "nexora", "-v", "ON_ERROR_STOP=1", "-qAt", "-c", wrapped)
+    read_only = ("-e", "PGOPTIONS=-c default_transaction_read_only=on")
+    assert calls == [
+        ("exec", "nexora-postgres", "psql", "-U", "nexora", *options),
+        ("exec", *read_only, "nexora-postgres", "psql", "-U", "dq_runner", *options),
+    ]
 
 
 VIEW = "marts.mart_data_quality"

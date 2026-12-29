@@ -104,13 +104,16 @@ Son medidas locales; cambian con el equipo y el volumen de datos.
 
 ### 2.2 Ensayo en GitHub Actions
 
-El workflow [`platform-rehearsal.yml`](../.github/workflows/platform-rehearsal.yml) levanta la plataforma desde cero en una máquina temporal de GitHub, ejecuta los DAGs `dag_ingest_batch`, `dag_ingest_apis`, `dag_build_marts` y `dag_governance_quality`, importa los dashboards, comprueba los resultados y prepara una página con medidas y capturas.
+El workflow [`platform-rehearsal.yml`](../.github/workflows/platform-rehearsal.yml) levanta la plataforma desde cero en una máquina temporal de GitHub, ejecuta los DAGs `dag_ingest_batch`, `dag_ingest_apis`, `dag_build_marts` y `dag_governance_quality`, importa los dashboards, comprueba los resultados y prepara dos páginas estáticas:
+
+- `index.html`: qué dicen los datos, en cuatro mensajes con su gráfico, su base y su límite. Es la portada. Cada titular tiene condiciones que se comprueban en el ensayo; si alguna no se cumple, no se genera ninguna página.
+- `rehearsal.html`: la prueba técnica, con las medidas y las cinco capturas. Las dos se enlazan entre sí.
 
 **Es un ensayo puntual. No es producción ni operación continua:**
 
 - Solo se lanza a mano, no tiene horario y la máquina se destruye al terminar. No conserva datos.
 - Los DAGs quedan registrados como `manual`, así que no cuentan para medir la tasa de éxito de las ejecuciones programadas: sigue por medir.
-- Superset, Airflow y las bases no se exponen. Solo se publica la página, que es estática.
+- Superset, Airflow y las bases no se exponen. Solo se publican las dos páginas.
 
 **Preparación, una sola vez,** en la página del repositorio en GitHub:
 
@@ -127,11 +130,14 @@ El job `rehearsal` tardó unos 21 minutos en la suma de sus fases el 2026-12-28 
 
 **Revisar y aprobar.** Con `rehearsal` en verde, `publish` queda esperando:
 
-1. En el run, descargar el artefacto `rehearsal-page`, abrir `index.html` y mirar las cinco capturas. Un gráfico con ejes pero sin puntos no se detecta de forma automática. Ningún gráfico sale vacío a propósito.
-2. Si está bien: `Review deployments` → `github-pages` → `Approve and deploy`. La página queda en <https://jusrojasrod.github.io/logistics-data-platform/>; hasta la primera aprobación, esa dirección responde 404.
-3. Si no está bien: `Review deployments` → `github-pages` → `Reject`.
+1. En el run, descargar el artefacto `rehearsal-page` y abrir las dos páginas:
+   - `index.html`: el aviso de empresa ficticia y datos sintéticos, con la fecha del ensayo; que cada gráfico diga lo mismo que su titular; y el enlace a la prueba técnica.
+   - `rehearsal.html`: las cinco capturas y el enlace para volver. Un gráfico con ejes pero sin puntos no se detecta de forma automática. Ningún gráfico sale vacío a propósito.
+2. Descargar `page-preview`: las dos páginas a 360 y a 1280 px de ancho (PNG) e impresas (PDF). Sirve para ver cómo quedan en un móvil y en papel. No se publica.
+3. Si está bien: `Review deployments` → `github-pages` → `Approve and deploy`. La historia queda en <https://jusrojasrod.github.io/logistics-data-platform/> y la prueba técnica, en la misma dirección con `rehearsal.html`; hasta la primera aprobación, responden 404.
+4. Si no está bien: `Review deployments` → `github-pages` → `Reject`.
 
-El artefacto dura 7 días: pasado ese plazo hay que lanzar otro ensayo. Un ensayo fallido no publica nada y la página anterior sigue igual, con su fecha.
+Los artefactos duran 7 días: pasado ese plazo hay que lanzar otro ensayo. Un ensayo fallido no publica nada y las páginas anteriores siguen igual, con su fecha.
 
 **Leer un fallo.** El paso en rojo dice qué fase falló. El resumen del run sale también cuando algo falla, con la duración, el disco y la memoria de cada fase.
 
@@ -141,16 +147,19 @@ El artefacto dura 7 días: pasado ese plazo hay que lanzar otro ensayo. Un ensay
 | `TIEMPO AGOTADO`, código 124 | La fase pasó su límite | Buscar en su registro la última línea escrita |
 | `<dag>: failed` | Un DAG falló | Debajo están las últimas líneas de cada tarea fallida |
 | `checks:` | Una comprobación no se cumple: DAGs, dbt, conteos, calidad o contenedores | La línea dice cuál |
+| `checks: M1…` a `checks: M4…`, o `checks: Todos los mensajes…` | Un titular de la historia ya no es cierto con estos datos. La línea dice la condición, su valor y el límite | Revisar los datos y, si el cambio es correcto, el mensaje. No ampliar el límite para que pase |
+| `page:` | Falta un dato o una captura, o la página tiene un enlace o un recurso no permitido. No queda ninguna de las dos páginas | La línea dice cuál |
+| `preview:` con `fallos: N` | Una página se desborda a lo ancho, es demasiado alta o le falta una imagen | Al final están todos los fallos; las imágenes, en el artefacto `capture-diagnostics` |
 | `capture:` con `fallos: N` | Una o más páginas no se pudieron capturar | Al final están todas; las imágenes, en el artefacto `capture-diagnostics` |
 | `capture: acceso de <usuario>, intento 1 de 2: <motivo>` | El primer acceso a Superset o Airflow falló o no terminó en 60 s, y se probó otra vez | Nada, si después sale `intento 2 de 2: correcto`. Si no, mirar el motivo |
 | `credenciales rechazadas en el acceso de <usuario>` | Superset o Airflow rechazó el usuario o la contraseña. No se reintenta | Revisar la fase que crea los usuarios |
-| `secret_scan:` con coincidencias | Una contraseña del ensayo aparece en un registro, en el resumen o en la página | No se sube nada. Corregir la causa antes de repetir |
+| `secret_scan:` con coincidencias | Una contraseña del ensayo aparece en un registro, en el resumen o en las páginas | No se sube nada. Corregir la causa antes de repetir |
 
 Las contraseñas del ensayo se crean en cada ejecución y desaparecen con la máquina; en los registros salen como `***`.
 
 **Comprobar que un fallo no publica.** Lanzar desde `main` con la casilla del fallo marcada (`simulate_failure`): `rehearsal` termina en rojo, `publish` no se ejecuta y no se sube ningún artefacto.
 
-**Retirar la página.** `Settings` → `Pages` → `Unpublish site`.
+**Retirar las páginas.** `Settings` → `Pages` → `Unpublish site`.
 
 ## 3. Diagnóstico por síntoma
 
@@ -565,7 +574,7 @@ make up
 | `superset` | `make up-bi` |
 | `bi_reader` | `make import-superset`, que fija la contraseña de la conexión de Superset desde `.env` |
 | `tms_writer` | Nada más: el publicador lee `TMS_WRITER_PASSWORD` del entorno o de `.env` en cada ejecución |
-| `dq_runner` | Nada más: ningún servicio del stack se conecta hoy con este rol |
+| `dq_runner` | Nada más: solo lo usa la comprobación del ensayo (§2.2), en solo lectura y sin contraseña, desde dentro del contenedor de PostgreSQL |
 | `backup_reader` | `make up`, que recrea los contenedores de Airflow con la nueva `BACKUP_READER_PASSWORD`; después, un respaldo manual (§6.3) confirma el acceso |
 
 ### 7.2 Acceso a la UI y la API de Airflow

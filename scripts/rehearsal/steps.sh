@@ -77,6 +77,7 @@ phase_capture() {
 
 phase_page() {
     python -m scripts.rehearsal.page
+    python -m scripts.rehearsal.preview
 }
 
 phase="${1:-}"
