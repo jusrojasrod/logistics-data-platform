@@ -46,7 +46,7 @@ LIMITS: dict[str, int] = {
     "superset": 10,
     "checks": 5,
     "capture": 15,
-    "page": 2,
+    "page": 5,
 }
 
 WORK_DIR = ROOT / "data" / "tmp" / "rehearsal"

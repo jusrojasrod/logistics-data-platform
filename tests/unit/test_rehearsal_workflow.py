@@ -36,7 +36,7 @@ STEPS = _steps(REHEARSAL)
 
 def test_every_action_is_pinned_to_a_full_commit() -> None:
     uses = re.findall(r"uses: .*", WORKFLOW)
-    assert len(uses) == 6
+    assert len(uses) == 7
     assert all(PINNED.fullmatch(line) for line in uses), uses
 
 
@@ -89,8 +89,8 @@ def test_nothing_is_uploaded_before_the_search_and_the_simulated_failure() -> No
     assert "        if: inputs.simulate_failure\n" in STEPS[simulated]
     assert "exit 1" in STEPS[simulated]
     uploads = [index for index, step in enumerate(STEPS) if "uses: actions/upload-" in step]
-    assert uploads == [simulated + 1, simulated + 2, simulated + 3]
-    assert len(STEPS) == simulated + 4
+    assert uploads == [simulated + 1, simulated + 2, simulated + 3, simulated + 4]
+    assert len(STEPS) == simulated + 5
     assert "        default: false\n" in _block("simulate_failure", 6)
 
 
@@ -101,6 +101,19 @@ def test_page_is_uploaded_only_when_everything_passed() -> None:
         assert "if: " not in step
         assert "path: data/tmp/rehearsal/site\n" in step
         assert "retention-days: 7\n" in step
+
+
+def test_preview_is_a_separate_artifact_for_review() -> None:
+    step = STEPS[_step("name: page-preview")]
+    assert _step("actions/upload-pages-artifact@") < _step("name: page-preview")
+    assert _step("name: page-preview") < _step("name: capture-diagnostics")
+    assert "if: " not in step
+    assert "path: data/tmp/rehearsal/preview\n" in step
+    assert "if-no-files-found: error\n" in step
+    assert "retention-days: 7\n" in step
+    # Lo que se publica es solo `site/`.
+    assert "preview" not in PUBLISH
+    assert "preview" not in STEPS[_step("actions/upload-pages-artifact@")]
 
 
 def test_diagnostics_need_a_failure_and_a_clean_search() -> None:
@@ -117,8 +130,8 @@ def test_artifacts_never_include_the_phase_logs() -> None:
         if "uses: actions/upload-" in step
         for path in re.findall(r"^ +path: (.*)$", step, re.M)
     ]
-    site, diagnostics = "data/tmp/rehearsal/site", "data/tmp/rehearsal/diagnostics"
-    assert paths == [site, site, diagnostics]
+    names = ("site", "site", "preview", "diagnostics")
+    assert paths == [f"data/tmp/rehearsal/{name}" for name in names]
 
 
 def test_publish_needs_a_manual_run_from_main() -> None:
