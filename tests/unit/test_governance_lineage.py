@@ -1,6 +1,6 @@
 """Pruebas del linaje técnico (manifiesto dbt) y de negocio (``docs/02_kpi_catalog.md``).
 
-Sin base de datos. El manifiesto se simula con los 24 modelos publicados del
+Sin base de datos. El manifiesto se simula con los 25 modelos publicados del
 mapa de granos del catálogo (instantánea de ``information_schema``), sus
 padres de ``stg`` y los cinco modelos de ``quarantine``; las pruebas con el
 manifiesto real se omiten si no existe ``dbt/target/manifest.json``. El
@@ -23,7 +23,7 @@ MANIFEST = ROOT / "dbt" / "target" / "manifest.json"
 DOCS_DIR = ROOT / "docs"
 KPI_TEXT = lineage.kpi_catalog_path(DOCS_DIR).read_text(encoding="utf-8")
 
-# Los 24 modelos publicados: las tablas base de core/marts en information_schema.
+# Los 25 modelos publicados: las tablas base de core/marts en information_schema.
 PUBLISHED: set[tuple[str, str]] = set(catalog.GRAINS)
 QUARANTINE = (
     "api_items",
@@ -69,6 +69,10 @@ def fake_manifest() -> dict[str, Any]:
     for model_schema, name in sorted(PUBLISHED):
         uid = f"model.nexora.{name}"
         nodes[uid] = _model(name, model_schema)
+        if name == "mart_data_quality":
+            # Solo la semilla: las otras dos tablas de meta van con nombre literal.
+            parent_map[uid] = ["seed.nexora.dq_rules"]
+            continue
         gold = [f"model.nexora.{parent}" for parent in GOLD_PARENTS.get(name, ())]
         if name in GOLD_PARENTS and not GOLD_PARENTS[name] and model_schema == "marts":
             parent_map[uid] = []
@@ -100,9 +104,9 @@ def built() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
 # --- Linaje técnico -------------------------------------------------------------------
 
 
-def test_technical_lineage_covers_24_models(built) -> None:
+def test_technical_lineage_covers_25_models(built) -> None:
     technical, _ = built
-    assert len({row["model_name"] for row in technical}) == 24
+    assert len({row["model_name"] for row in technical}) == 25
     destinations = {(row["destination_schema"], row["destination_table"]) for row in technical}
     assert destinations == PUBLISHED
 
@@ -231,12 +235,22 @@ def test_destination_is_removed_from_its_own_sources(built) -> None:
 def test_rows_without_model_link_have_no_destination(built) -> None:
     _, business = built
     by_id = {row["kpi_id"]: row for row in business}
-    assert by_id["DG-01"]["model_name"] is None
-    assert by_id["DG-01"]["destination_table"] is None
-    assert by_id["DG-01"]["source_tables"] == ["meta.dq_results"]
+    assert by_id["DG-05"]["model_name"] is None
+    assert by_id["DG-05"]["destination_table"] is None
+    assert by_id["DG-05"]["source_tables"] == ["meta.pipeline_runs"]
     # DG-02 enlaza una carpeta; la fuente `quarantine` expande sus modelos.
     assert by_id["DG-02"]["destination_table"] is None
     assert by_id["DG-02"]["source_tables"] == [f"quarantine.{name}" for name in QUARANTINE]
+
+
+def test_dq_score_goes_from_the_results_to_its_mart(built) -> None:
+    technical, business = built
+    score = next(row for row in business if row["kpi_id"] == "DG-01")
+    destination = (score["destination_schema"], score["destination_table"])
+    assert destination == ("marts", "mart_data_quality")
+    assert score["source_tables"] == ["meta.dq_results"]
+    edges = [row for row in technical if row["model_name"] == "mart_data_quality"]
+    assert [(row["source_schema"], row["source_table"]) for row in edges] == [("meta", "dq_rules")]
 
 
 def test_unknown_source_stops_the_build() -> None:
@@ -282,10 +296,12 @@ def test_kpi_reference_cycle_stops_the_build() -> None:
 @pytest.mark.skipif(not MANIFEST.exists(), reason="sin dbt/target/manifest.json (make dbt-parse)")
 def test_real_manifest_lineage() -> None:
     technical, business = lineage.build_lineage(catalog.load_manifest(MANIFEST), KPI_TEXT)
-    assert len({row["model_name"] for row in technical}) == 24
+    assert len({row["model_name"] for row in technical}) == 25
     assert {(r["destination_schema"], r["destination_table"]) for r in technical} == PUBLISHED
     governance = [row for row in technical if row["model_name"] == "mart_governance"]
     assert len(governance) == 1 and governance[0]["source_table"] is None
+    quality = [row for row in technical if row["model_name"] == "mart_data_quality"]
+    assert [(r["source_schema"], r["source_table"]) for r in quality] == [("meta", "dq_rules")]
     assert [row["kpi_id"] for row in business] == doc_kpi_ids()
     assert lineage.find_cycle(lineage.technical_edges(technical)) is None
     assert lineage.find_cycle(lineage.business_edges(business)) is None
@@ -337,7 +353,7 @@ def test_materialize_replaces_both_tables_in_one_transaction(tmp_path, monkeypat
     lineage.kpi_catalog_path(docs).write_text(KPI_TEXT, encoding="utf-8")
     conn = FakeConn()
     technical, business = lineage.materialize_lineage(conn, "manifest.json", docs)
-    assert business == 27 and technical >= 24
+    assert business == 27 and technical >= 25
     assert conn.log[0] == ("begin", 1) and conn.log[-1] == ("end", 1)
     deletes = [entry[1] for entry in conn.log if entry[0] == "execute"]
     assert deletes == ['delete from "meta"."lineage"', 'delete from "meta"."business_lineage"']

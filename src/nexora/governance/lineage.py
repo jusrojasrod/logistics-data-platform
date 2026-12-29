@@ -2,7 +2,7 @@
 
 Two graphs, both rewritten on every run (idempotent):
 
-* ``meta.lineage`` (technical): one edge per parent of each of the 24 published
+* ``meta.lineage`` (technical): one edge per parent of each of the 25 published
   models (``core`` + ``marts``) in the ``parent_map`` of the dbt manifest
   (``dbt/target/manifest.json``). A model without parents (today
   ``mart_governance``, which reads ``meta`` with plain SQL) gets its own row

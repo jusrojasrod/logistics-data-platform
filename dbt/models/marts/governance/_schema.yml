@@ -1,10 +1,14 @@
 version: 2
 
-# Esquema del mart de gobernanza. El grano es dataset_name × día; el día se
+# Esquema de los marts de gobernanza.
+#
+# mart_governance: el grano es dataset_name × día; el día se
 # declara entrecomillado como "day" en el modelo y aquí se nombra day, como
 # corresponde al identificador en minúsculas. No se genera rejilla completa:
 # los datasets sin ejecución conservan su día de actualización con ceros.
-# El puntaje de calidad no se calcula ni se persiste aquí: queda por medir.
+#
+# mart_data_quality: publica lo que el gobierno mide y guarda en meta. En una base
+# nueva está vacío hasta la primera medición, así que sus pruebas pasan sin filas.
 
 models:
   - name: mart_governance
@@ -14,8 +18,8 @@ models:
       fecha de finalización de la ejecución o, si el dataset no se ejecutó ese
       día, la fecha de actualización del catálogo. Frescura: updated_at del
       catálogo y última finalización, junto al objetivo en minutos. Cobertura:
-      descripción y atributos del dataset. Sin cálculo de DQ Score: sus
-      resultados quedan por medir hasta que exista una fuente persistida.
+      descripción y atributos del dataset. El DQ Score y las reglas de calidad
+      están en mart_data_quality.
     meta:
       lineage:
         upstream_tables:
@@ -24,7 +28,6 @@ models:
         business_date: >
           finished_at::date en meta.api_runs, unido con updated_at::date de
           meta.datasets para conservar los datasets sin ejecución.
-        dq_score: "por medir"
     data_tests:
       - dbt_utils.unique_combination_of_columns:
           arguments:
@@ -89,3 +92,77 @@ models:
         description: "Documentos procesados por las ejecuciones del día: Σ(documents)."
       - name: drift_count_total
         description: "Desviaciones observadas en las ejecuciones del día: Σ(drift_count)."
+
+  - name: mart_data_quality
+    description: >
+      Mediciones de calidad guardadas por el gobierno, con el nombre, el umbral y
+      el resultado de cada regla. Grano: una fila por run_id × rule_id ×
+      dataset_name; el DQ Score es la fila rule_id = 'scorecard'. Es una vista:
+      la calidad se mide después de construir y una tabla mostraría siempre la
+      medición anterior. No recalcula ningún valor. La tasa de rechazo no forma
+      parte del DQ Score y sigue por medir.
+    meta:
+      lineage:
+        upstream_tables:
+          - meta.dq_results
+          - meta.dq_alerts
+          - meta.dq_rules
+        business_date: "measured_on en meta.dq_results, en UTC."
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns:
+              - run_id
+              - rule_id
+              - dataset_name
+    columns:
+      - name: run_id
+        description: "Ejecución del gobierno que hizo la medición; parte del grano."
+        data_tests:
+          - not_null
+      - name: rule_id
+        description: "Código de la regla, o 'scorecard' para el DQ Score; parte del grano."
+        data_tests:
+          - not_null
+      - name: dataset_name
+        description: "Dataset evaluado; parte del grano."
+        data_tests:
+          - not_null
+      - name: measured_on
+        description: "Día de la medición, en UTC."
+        data_tests:
+          - not_null
+      - name: measured_at
+        description: "Hora de la medición; la comparten todas las filas de una ejecución."
+      - name: component
+        description: "Componente del DQ Score al que aporta la regla."
+      - name: value
+        description: >
+          Valor medido, tal como se guardó. Nulo si no había nada que evaluar. En
+          la fila del DQ Score, puntaje de 0 a 100.
+      - name: threshold
+        description: >
+          Umbral vigente de la regla en meta.dq_rules, no el del día de la
+          medición. Nulo en la fila del DQ Score.
+      - name: rows_evaluated
+        description: "Filas evaluadas; en la frescura, tablas o fuentes."
+        data_tests:
+          - not_null
+      - name: rule_name
+        description: "Nombre de la regla, o 'DQ Score'."
+      - name: result
+        description: >
+          'No cumple' si la medición dejó una alerta de la regla, 'Sin dato' si el
+          valor es nulo y 'Cumple' en otro caso. Nulo en la fila del DQ Score,
+          porque no es una regla ni tiene umbral.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values:
+                  - "Cumple"
+                  - "No cumple"
+                  - "Sin dato"
+      - name: is_latest_measurement
+        description: "Verdadero en las filas de la última medición, por hora y no por día."
+        data_tests:
+          - not_null

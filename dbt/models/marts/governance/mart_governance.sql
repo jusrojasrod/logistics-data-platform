@@ -7,8 +7,8 @@
 -- cualificado literal porque no son modelos dbt.
 -- Frescura observable: updated_at del catálogo y última finalización de la
 -- ejecución, junto al objetivo en minutos. Cobertura observable: descripción,
--- su presencia y los atributos del dataset. No se calcula ni se persiste
--- ningún puntaje de calidad: sus resultados quedan por medir.
+-- su presencia y los atributos del dataset. El DQ Score y las reglas de calidad
+-- están en mart_data_quality.
 -- Es una vista: la frescura se compara con la hora de la consulta y una tabla la
 -- dejaría fija en la última construcción.
 
