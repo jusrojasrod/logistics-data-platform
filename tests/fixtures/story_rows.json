@@ -1,0 +1,525 @@
+{
+ "period": [
+  {
+   "first_day": "2024-12-01",
+   "last_day": "2026-11-09",
+   "shipments": 49600,
+   "closed": 49432,
+   "otif": 35104
+  }
+ ],
+ "reasons": [
+  {
+   "late": 7994,
+   "undelivered": 3587,
+   "incomplete": 2593,
+   "no_promise": 154,
+   "late_median_seconds": "43048"
+  }
+ ],
+ "service_months": [
+  {
+   "month": "2024-12-01",
+   "shipments": 2843,
+   "closed": 2843,
+   "otif": 2072
+  },
+  {
+   "month": "2025-01-01",
+   "shipments": 1622,
+   "closed": 1622,
+   "otif": 1170
+  },
+  {
+   "month": "2025-02-01",
+   "shipments": 1620,
+   "closed": 1620,
+   "otif": 1195
+  },
+  {
+   "month": "2025-03-01",
+   "shipments": 1990,
+   "closed": 1990,
+   "otif": 1469
+  },
+  {
+   "month": "2025-04-01",
+   "shipments": 2130,
+   "closed": 2130,
+   "otif": 1449
+  },
+  {
+   "month": "2025-05-01",
+   "shipments": 2183,
+   "closed": 2183,
+   "otif": 1485
+  },
+  {
+   "month": "2025-06-01",
+   "shipments": 2060,
+   "closed": 2060,
+   "otif": 1503
+  },
+  {
+   "month": "2025-07-01",
+   "shipments": 2275,
+   "closed": 2275,
+   "otif": 1630
+  },
+  {
+   "month": "2025-08-01",
+   "shipments": 2207,
+   "closed": 2207,
+   "otif": 1598
+  },
+  {
+   "month": "2025-09-01",
+   "shipments": 2065,
+   "closed": 2065,
+   "otif": 1488
+  },
+  {
+   "month": "2025-10-01",
+   "shipments": 2396,
+   "closed": 2396,
+   "otif": 1626
+  },
+  {
+   "month": "2025-11-01",
+   "shipments": 2288,
+   "closed": 2288,
+   "otif": 1550
+  },
+  {
+   "month": "2025-12-01",
+   "shipments": 3005,
+   "closed": 3005,
+   "otif": 2161
+  },
+  {
+   "month": "2026-01-01",
+   "shipments": 1560,
+   "closed": 1560,
+   "otif": 1105
+  },
+  {
+   "month": "2026-02-01",
+   "shipments": 1666,
+   "closed": 1666,
+   "otif": 1238
+  },
+  {
+   "month": "2026-03-01",
+   "shipments": 2034,
+   "closed": 2034,
+   "otif": 1474
+  },
+  {
+   "month": "2026-04-01",
+   "shipments": 2137,
+   "closed": 2137,
+   "otif": 1431
+  },
+  {
+   "month": "2026-05-01",
+   "shipments": 2135,
+   "closed": 2135,
+   "otif": 1415
+  },
+  {
+   "month": "2026-06-01",
+   "shipments": 2051,
+   "closed": 2051,
+   "otif": 1516
+  },
+  {
+   "month": "2026-07-01",
+   "shipments": 2122,
+   "closed": 2122,
+   "otif": 1536
+  },
+  {
+   "month": "2026-08-01",
+   "shipments": 2147,
+   "closed": 2147,
+   "otif": 1570
+  },
+  {
+   "month": "2026-09-01",
+   "shipments": 2127,
+   "closed": 2127,
+   "otif": 1560
+  },
+  {
+   "month": "2026-10-01",
+   "shipments": 2266,
+   "closed": 2266,
+   "otif": 1495
+  },
+  {
+   "month": "2026-11-01",
+   "shipments": 671,
+   "closed": 503,
+   "otif": 368
+  }
+ ],
+ "service_mart": [
+  {
+   "month": "2024-12-01",
+   "closed": 2843,
+   "otif": 2072
+  },
+  {
+   "month": "2025-01-01",
+   "closed": 1622,
+   "otif": 1170
+  },
+  {
+   "month": "2025-02-01",
+   "closed": 1620,
+   "otif": 1195
+  },
+  {
+   "month": "2025-03-01",
+   "closed": 1990,
+   "otif": 1469
+  },
+  {
+   "month": "2025-04-01",
+   "closed": 2130,
+   "otif": 1449
+  },
+  {
+   "month": "2025-05-01",
+   "closed": 2183,
+   "otif": 1485
+  },
+  {
+   "month": "2025-06-01",
+   "closed": 2060,
+   "otif": 1503
+  },
+  {
+   "month": "2025-07-01",
+   "closed": 2275,
+   "otif": 1630
+  },
+  {
+   "month": "2025-08-01",
+   "closed": 2207,
+   "otif": 1598
+  },
+  {
+   "month": "2025-09-01",
+   "closed": 2065,
+   "otif": 1488
+  },
+  {
+   "month": "2025-10-01",
+   "closed": 2396,
+   "otif": 1626
+  },
+  {
+   "month": "2025-11-01",
+   "closed": 2288,
+   "otif": 1550
+  },
+  {
+   "month": "2025-12-01",
+   "closed": 3005,
+   "otif": 2161
+  },
+  {
+   "month": "2026-01-01",
+   "closed": 1560,
+   "otif": 1105
+  },
+  {
+   "month": "2026-02-01",
+   "closed": 1666,
+   "otif": 1238
+  },
+  {
+   "month": "2026-03-01",
+   "closed": 2034,
+   "otif": 1474
+  },
+  {
+   "month": "2026-04-01",
+   "closed": 2137,
+   "otif": 1431
+  },
+  {
+   "month": "2026-05-01",
+   "closed": 2135,
+   "otif": 1415
+  },
+  {
+   "month": "2026-06-01",
+   "closed": 2051,
+   "otif": 1516
+  },
+  {
+   "month": "2026-07-01",
+   "closed": 2122,
+   "otif": 1536
+  },
+  {
+   "month": "2026-08-01",
+   "closed": 2147,
+   "otif": 1570
+  },
+  {
+   "month": "2026-09-01",
+   "closed": 2127,
+   "otif": 1560
+  },
+  {
+   "month": "2026-10-01",
+   "closed": 2266,
+   "otif": 1495
+  },
+  {
+   "month": "2026-11-01",
+   "closed": 503,
+   "otif": 368
+  }
+ ],
+ "tariff_groups": [
+  {
+   "tariff": "high",
+   "carriers": 9,
+   "closed": 7473,
+   "otif": 5280,
+   "closed_km": "5325121.8",
+   "settled": 6781,
+   "cost": "20342104537.35",
+   "settled_km": "4828771.5"
+  },
+  {
+   "tariff": "low",
+   "carriers": 9,
+   "closed": 7333,
+   "otif": 5224,
+   "closed_km": "5240208.5",
+   "settled": 6656,
+   "cost": "14405212596.45",
+   "settled_km": "4745825.3"
+  },
+  {
+   "tariff": "middle",
+   "carriers": 12,
+   "closed": 9782,
+   "otif": 6934,
+   "closed_km": "6910123.6",
+   "settled": 8874,
+   "cost": "22683099422.00",
+   "settled_km": "6256828.0"
+  }
+ ],
+ "cost_months": [
+  {
+   "month": "2025-01-01",
+   "picked_up": 1622,
+   "with_cost": 1566,
+   "shipments": 1566,
+   "mart_cost": "4025027187.20",
+   "cost_by_date": "4025027187.20",
+   "cost_by_pickup": "3316686606.20"
+  },
+  {
+   "month": "2025-02-01",
+   "picked_up": 1620,
+   "with_cost": 1571,
+   "shipments": 1571,
+   "mart_cost": "3161055524.70",
+   "cost_by_date": "3161055524.70",
+   "cost_by_pickup": "3264574818.95"
+  },
+  {
+   "month": "2025-03-01",
+   "picked_up": 1990,
+   "with_cost": 1924,
+   "shipments": 1924,
+   "mart_cost": "3860877718.00",
+   "cost_by_date": "3860877718.00",
+   "cost_by_pickup": "4019819074.35"
+  },
+  {
+   "month": "2025-04-01",
+   "picked_up": 2130,
+   "with_cost": 2033,
+   "shipments": 2033,
+   "mart_cost": "4235250093.35",
+   "cost_by_date": "4235250093.35",
+   "cost_by_pickup": "4288652256.25"
+  },
+  {
+   "month": "2025-05-01",
+   "picked_up": 2183,
+   "with_cost": 2063,
+   "shipments": 2063,
+   "mart_cost": "4359077152.60",
+   "cost_by_date": "4359077152.60",
+   "cost_by_pickup": "4325753201.80"
+  },
+  {
+   "month": "2025-06-01",
+   "picked_up": 2060,
+   "with_cost": 1996,
+   "shipments": 1996,
+   "mart_cost": "4208432066.80",
+   "cost_by_date": "4208432066.80",
+   "cost_by_pickup": "4203722948.65"
+  },
+  {
+   "month": "2025-07-01",
+   "picked_up": 2275,
+   "with_cost": 2212,
+   "shipments": 2212,
+   "mart_cost": "4593687667.80",
+   "cost_by_date": "4593687667.80",
+   "cost_by_pickup": "4695355756.40"
+  },
+  {
+   "month": "2025-08-01",
+   "picked_up": 2207,
+   "with_cost": 2148,
+   "shipments": 2148,
+   "mart_cost": "4568538902.40",
+   "cost_by_date": "4568538902.40",
+   "cost_by_pickup": "4498145297.30"
+  },
+  {
+   "month": "2025-09-01",
+   "picked_up": 2065,
+   "with_cost": 1984,
+   "shipments": 1984,
+   "mart_cost": "4251425402.05",
+   "cost_by_date": "4251425402.05",
+   "cost_by_pickup": "4192331739.45"
+  },
+  {
+   "month": "2025-10-01",
+   "picked_up": 2396,
+   "with_cost": 2289,
+   "shipments": 2289,
+   "mart_cost": "4570507017.10",
+   "cost_by_date": "4570507017.10",
+   "cost_by_pickup": "4766088145.35"
+  },
+  {
+   "month": "2025-11-01",
+   "picked_up": 2288,
+   "with_cost": 2179,
+   "shipments": 2179,
+   "mart_cost": "4570166372.35",
+   "cost_by_date": "4570166372.35",
+   "cost_by_pickup": "4537598532.25"
+  },
+  {
+   "month": "2025-12-01",
+   "picked_up": 3005,
+   "with_cost": 2898,
+   "shipments": 2898,
+   "mart_cost": "5737948554.60",
+   "cost_by_date": "5737948554.60",
+   "cost_by_pickup": "6128394048.60"
+  },
+  {
+   "month": "2026-01-01",
+   "picked_up": 1560,
+   "with_cost": 1510,
+   "shipments": 1510,
+   "mart_cost": "3971258507.00",
+   "cost_by_date": "3971258507.00",
+   "cost_by_pickup": "3118309113.25"
+  },
+  {
+   "month": "2026-02-01",
+   "picked_up": 1666,
+   "with_cost": 1615,
+   "shipments": 1615,
+   "mart_cost": "3263032384.20",
+   "cost_by_date": "3263032384.20",
+   "cost_by_pickup": "3405658466.55"
+  },
+  {
+   "month": "2026-03-01",
+   "picked_up": 2034,
+   "with_cost": 1967,
+   "shipments": 1967,
+   "mart_cost": "4097529848.05",
+   "cost_by_date": "4097529848.05",
+   "cost_by_pickup": "4190120856.35"
+  },
+  {
+   "month": "2026-04-01",
+   "picked_up": 2137,
+   "with_cost": 2042,
+   "shipments": 2042,
+   "mart_cost": "4160207233.35",
+   "cost_by_date": "4160207233.35",
+   "cost_by_pickup": "4309729987.90"
+  },
+  {
+   "month": "2026-05-01",
+   "picked_up": 2135,
+   "with_cost": 2041,
+   "shipments": 2041,
+   "mart_cost": "4352680178.30",
+   "cost_by_date": "4352680178.30",
+   "cost_by_pickup": "4221317780.00"
+  },
+  {
+   "month": "2026-06-01",
+   "picked_up": 2051,
+   "with_cost": 1995,
+   "shipments": 1995,
+   "mart_cost": "4249756822.80",
+   "cost_by_date": "4249756822.80",
+   "cost_by_pickup": "4275642778.05"
+  },
+  {
+   "month": "2026-07-01",
+   "picked_up": 2122,
+   "with_cost": 2053,
+   "shipments": 2053,
+   "mart_cost": "4316966182.35",
+   "cost_by_date": "4316966182.35",
+   "cost_by_pickup": "4378993580.85"
+  },
+  {
+   "month": "2026-08-01",
+   "picked_up": 2147,
+   "with_cost": 2078,
+   "shipments": 2078,
+   "mart_cost": "4376020308.55",
+   "cost_by_date": "4376020308.55",
+   "cost_by_pickup": "4375366150.25"
+  },
+  {
+   "month": "2026-09-01",
+   "picked_up": 2127,
+   "with_cost": 2050,
+   "shipments": 2050,
+   "mart_cost": "4336872006.05",
+   "cost_by_date": "4336872006.05",
+   "cost_by_pickup": "4336633700.05"
+  }
+ ],
+ "january_settled": [
+  {
+   "month": "2025-01-01",
+   "settlements": 1051,
+   "amount": "2660464565.20",
+   "from_december": "1744397487.30"
+  },
+  {
+   "month": "2026-01-01",
+   "settlements": 1045,
+   "amount": "2661762131.00",
+   "from_december": "1839526253.90"
+  }
+ ]
+}
