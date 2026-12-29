@@ -1,7 +1,8 @@
 """Paleta y estilo base de las dos páginas del ensayo.
 
-Los colores solo se escriben en ``PALETTE``. El CSS los usa como variables; los gráficos SVG, con
-su valor. ``CONTRAST_PAIRS`` reúne las parejas de texto o gráfico y fondo que usan las páginas.
+Los colores solo se escriben en ``PALETTE`` y, los del tema oscuro del README, en ``DARK_PALETTE``.
+El CSS los usa como variables; los gráficos SVG, con su valor. ``CONTRAST_PAIRS`` reúne las
+parejas de texto o gráfico y fondo que usan las páginas.
 """
 
 from __future__ import annotations
@@ -33,6 +34,19 @@ PALETTE: dict[str, str] = {
     "unknown": "#7a5200",
     "notice": "#fff8eb",
     "notice-line": "#b45309",
+}
+
+# Los colores de los dibujos del README sobre fondo oscuro. Las páginas no los usan.
+DARK_PALETTE: dict[str, str] = {
+    "white": "#0d1117",
+    "ink": "#e6edf3",
+    "muted": "#9aa7b4",
+    "line": "#30363d",
+    "blue": "#6cb0ff",
+    "orange": "#f0883e",
+    "orange-text": "#ffa657",
+    "band": "#2d1f14",
+    "grey": "#75828f",
 }
 
 TEXT_CONTRAST = 4.5
