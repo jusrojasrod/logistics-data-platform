@@ -8,6 +8,9 @@ se captura cuando tiene todos sus gráficos, ninguno está cargando ni en error 
 está vacío, salvo los de ``ALLOWED_EMPTY``. Un gráfico con ejes pero sin puntos no se
 detecta desde fuera, así que las imágenes las revisa una persona.
 
+El acceso se intenta dos veces como máximo por usuario, y cada fallo queda en el registro. Si
+la página avisa de credenciales incorrectas, no se repite.
+
 Antes de cada captura se buscan los secretos del ``.env`` en la página y en sus campos: el
 texto de una imagen no se puede buscar después. Si aparece alguno, no se captura.
 
@@ -56,6 +59,9 @@ WINDOW = (1600, 1000)
 MAX_HEIGHT = 8000
 READY_SECONDS = 150.0
 POLL_SECONDS = 2.0
+LOGIN_ATTEMPTS = 2
+# Plazo de cada intento de acceso completo, no de cada espera.
+LOGIN_SECONDS = 60.0
 HTTP_SECONDS = 120.0
 ELEMENT_KEY = "element-6066-11e4-a52e-4f735466cecf"
 CHROME_ARGS: tuple[str, ...] = (
@@ -96,6 +102,22 @@ return {
   alerts: all('[data-testid=error-alert]').map((n) => n.textContent.trim().slice(0, 200)),
 };
 """
+LOGGED_IN = "return !location.pathname.includes('/login');"
+# Superset guarda el aviso en los datos de la página, que siguen ahí cuando el mensaje visible
+# desaparece; Airflow lo escribe en el formulario. Solo devuelve sí o no.
+LOGIN_WARNING = """
+const texts = [document.body ? document.body.innerText : ''];
+const app = document.querySelector('#app[data-bootstrap]');
+if (app) {
+  try {
+    const common = JSON.parse(app.dataset.bootstrap).common || {};
+    texts.push(JSON.stringify(common.flash_messages || []));
+  } catch (error) {
+    // Sin datos legibles queda el texto visible.
+  }
+}
+return /invalid (login|credentials)/i.test(texts.join(' '));
+"""
 PAGE_CONTENT = """
 return [location.href, document.title, document.documentElement.outerHTML,
   document.body ? document.body.innerText : '',
@@ -115,6 +137,10 @@ class CaptureError(RuntimeError):
 
 class SecretVisibleError(CaptureError):
     """La página contiene un secreto: no se captura, tampoco como diagnóstico."""
+
+
+class LoginRejectedError(CaptureError):
+    """La página avisa de credenciales incorrectas: repetir no serviría."""
 
 
 class DriverError(CaptureError):
@@ -274,36 +300,76 @@ def wait_until(
         time.sleep(poll)
 
 
+def _attempt_login(
+    browser: Browser,
+    url: str,
+    user: str,
+    password: str,
+    *,
+    seconds: float,
+    poll: float,
+    retry: bool,
+) -> None:
+    """Un intento de acceso, con un solo plazo para todas sus esperas."""
+    deadline = time.monotonic() + seconds
+
+    def wait(probe: Callable[[], bool], what: str) -> None:
+        wait_until(probe, what, seconds=deadline - time.monotonic(), poll=poll)
+
+    def late() -> bool:
+        # El acceso del intento anterior pudo completarse después de su plazo.
+        return retry and browser.run(LOGGED_IN)
+
+    def accepted() -> bool:
+        if browser.run(LOGGED_IN):
+            return True
+        if browser.run(LOGIN_WARNING):
+            raise LoginRejectedError(f"credenciales rechazadas en el acceso de {user}")
+        return False
+
+    submit = "button[type=submit]"
+    form = (
+        "return document.querySelector('input[type=password]') !== null "
+        f"&& document.querySelector('{submit}') !== null;"
+    )
+    browser.open(url)
+    wait(lambda: late() or browser.run(form), "formulario de acceso")
+    if late():
+        return
+    browser.type("input[name=username], input#username", user)
+    browser.type("input[type=password]", password)
+    wait(
+        lambda: browser.run(f"return document.querySelector('{submit}:not([disabled])') !== null;"),
+        "botón de acceso",
+    )
+    browser.click(submit)
+    wait(accepted, f"acceso de {user}")
+
+
 def login(
     browser: Browser, url: str, user: str, password: str, *, seconds: float, poll: float
 ) -> None:
-    """Rellena el formulario de acceso y espera a salir de él."""
-    submit = "button[type=submit]"
-    browser.open(url)
-    wait_until(
-        lambda: browser.run(
-            "return document.querySelector('input[type=password]') !== null "
-            f"&& document.querySelector('{submit}') !== null;"
-        ),
-        "formulario de acceso",
-        seconds=seconds,
-        poll=poll,
-    )
-    browser.type("input[name=username], input#username", user)
-    browser.type("input[type=password]", password)
-    wait_until(
-        lambda: browser.run(f"return document.querySelector('{submit}:not([disabled])') !== null;"),
-        "botón de acceso",
-        seconds=seconds,
-        poll=poll,
-    )
-    browser.click(submit)
-    wait_until(
-        lambda: browser.run("return !location.pathname.includes('/login');"),
-        f"acceso de {user}",
-        seconds=seconds,
-        poll=poll,
-    )
+    """Entra con el formulario de acceso; si falla, lo recarga y prueba una vez más.
+
+    No repite si la página avisa de credenciales incorrectas. Cada intento fallido queda en
+    el registro, y ningún mensaje lleva la contraseña.
+    """
+    limit = min(seconds, LOGIN_SECONDS)
+    for attempt in range(1, LOGIN_ATTEMPTS + 1):
+        label = f"capture: acceso de {user}, intento {attempt} de {LOGIN_ATTEMPTS}"
+        try:
+            _attempt_login(
+                browser, url, user, password, seconds=limit, poll=poll, retry=attempt > 1
+            )
+        except CaptureError as error:
+            message = redact(str(error), (password,))
+            print(f"{label}: {message}", file=sys.stderr, flush=True)
+            if isinstance(error, LoginRejectedError) or attempt == LOGIN_ATTEMPTS:
+                raise type(error)(message) from None
+        else:
+            if attempt > 1:
+                print(f"{label}: correcto", flush=True)
+            return
 
 
 # --- Estado de la página --------------------------------------------------------------
