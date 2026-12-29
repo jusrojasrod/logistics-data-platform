@@ -1,6 +1,6 @@
 # OTIF y costo por envío — 2026-12-29
 
-Los dos indicadores del [catálogo](../../docs/02_kpi_catalog.md) que calcula y publica el ensayo de la plataforma: `OP-01` y `FI-07`. El workflow [`platform-rehearsal.yml`](../../.github/workflows/platform-rehearsal.yml) arranca la plataforma desde cero en una máquina temporal, carga los datos, construye los marts y consulta el resultado.
+Dos indicadores del [catálogo](../../docs/02_kpi_catalog.md) que calcula y publica el ensayo de la plataforma: `OP-01` y `FI-07`. El workflow [`platform-rehearsal.yml`](../../.github/workflows/platform-rehearsal.yml) arranca la plataforma desde cero en una máquina temporal, carga los datos, construye los marts y consulta el resultado.
 
 **Nexora es una empresa ficticia y todos los datos son sintéticos.** Son los valores de un ensayo puntual. No describen un negocio real y no muestran ninguna mejora: no hay un valor anterior con el que compararlos.
 
