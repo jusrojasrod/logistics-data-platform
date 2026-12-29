@@ -107,12 +107,7 @@ def _captures() -> dict[str, Any]:
         "run_id": "rehearsal_7_1",
         "chrome": "146.0.1.2",
         "images": [
-            {
-                "file": name,
-                "title": f"Título {index}",
-                "empty_charts": ["DQ Score (sin datos)"] if name == "data-quality.png" else [],
-            }
-            for index, name in enumerate(page.IMAGES)
+            {"file": name, "title": f"Título {index}"} for index, name in enumerate(page.IMAGES)
         ],
     }
 
@@ -174,10 +169,9 @@ def test_unfavourable_results_are_shown(html: str) -> None:
     assert "97.3\u00a0%" in html
 
 
-def test_score_has_its_date_and_rows_and_the_empty_chart_is_explained(html: str) -> None:
+def test_score_has_its_date_and_rows(html: str) -> None:
     assert "<strong>80</strong>" in html
     assert "2026-12-28 sobre 815\u00a0916 filas" in html
-    assert html.count("«DQ Score (sin datos)» sale vacío a propósito") == 1
 
 
 def test_rejection_rate_is_next_to_the_score_and_has_no_value(html: str) -> None:
@@ -259,7 +253,6 @@ MISSING: dict[str, Change] = {
     "captura-registro": lambda r, p, c: c["images"].pop(),
     "chrome": lambda r, p, c: c.update(chrome=""),
     "otro-ensayo": lambda r, p, c: c.update(run_id="rehearsal_8_1"),
-    "grafico-vacio": lambda r, p, c: c["images"][0].update(empty_charts=["Costo"]),
 }
 
 

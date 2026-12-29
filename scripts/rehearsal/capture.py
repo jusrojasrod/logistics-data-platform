@@ -4,9 +4,9 @@ Uso, solo en GitHub Actions:
     python -m scripts.rehearsal.capture
 
 Maneja ChromeDriver por HTTP. En Superset entra con usuarios de BI de prueba. Una página
-se captura cuando tiene todos sus gráficos, ninguno está cargando ni en error y ninguno
-está vacío, salvo los de ``ALLOWED_EMPTY``. Un gráfico con ejes pero sin puntos no se
-detecta desde fuera, así que las imágenes las revisa una persona.
+se captura cuando tiene todos sus gráficos y ninguno está cargando, en error ni vacío. Un
+gráfico con ejes pero sin puntos no se detecta desde fuera, así que las imágenes las revisa
+una persona.
 
 El acceso se intenta dos veces como máximo por usuario, y cada fallo queda en el registro. Si
 la página avisa de credenciales incorrectas, no se repite.
@@ -50,8 +50,6 @@ SUPERSET_USERS: dict[str, tuple[str, ...]] = {
     "bi_governance": ("operations_overview", "commercial_profitability", "data_quality"),
     "bi_carrier_alpha": ("my_operations",),
 }
-# El gráfico está vacío por diseño en el dashboard.
-ALLOWED_EMPTY = frozenset({"DQ Score (sin datos)"})
 AIRFLOW_DAG = "dag_build_marts"
 AIRFLOW_FILE = "airflow-build-marts.png"
 
@@ -401,13 +399,11 @@ def airflow_pending(state: Mapping[str, Any], run_id: str) -> str:
     return "" if state["tasks"] else "no aparecen las tareas"
 
 
-def empty_charts(state: Mapping[str, Any]) -> list[str]:
-    """Gráficos sin datos; falla si alguno no está entre los admitidos."""
+def check_no_empty(state: Mapping[str, Any]) -> None:
+    """Falla si algún gráfico está vacío."""
     empty = [chart["name"] for chart in state["charts"] if chart["empty"]]
-    unexpected = [name for name in empty if name not in ALLOWED_EMPTY]
-    if unexpected:
-        raise CaptureError(f"gráficos vacíos: {', '.join(unexpected)}")
-    return empty
+    if empty:
+        raise CaptureError(f"gráficos vacíos: {', '.join(empty)}")
 
 
 def wait_ready(browser: Browser, target: Target, *, seconds: float, poll: float) -> dict[str, Any]:
@@ -450,13 +446,13 @@ def safe_screenshot(browser: Browser, secrets: Mapping[str, str]) -> bytes:
 
 def capture_target(
     browser: Browser, target: Target, secrets: Mapping[str, str], *, seconds: float, poll: float
-) -> tuple[bytes, list[str]]:
-    """Imagen de una página lista y nombres de sus gráficos vacíos admitidos."""
+) -> bytes:
+    """Imagen de una página lista, sin gráficos vacíos."""
     browser.resize(WINDOW[1])
     browser.open(target.url)
     if target.run_id:
         wait_ready(browser, target, seconds=seconds, poll=poll)
-        return safe_screenshot(browser, secrets), []
+        return safe_screenshot(browser, secrets)
     # Los gráficos fuera de la vista no se cargan: la ventana tiene que abarcarlos todos.
     wait_until(
         lambda: len(browser.run(DASHBOARD_STATE)["charts"]) == target.charts,
@@ -469,8 +465,8 @@ def capture_target(
     if height > MAX_HEIGHT:
         raise CaptureError(f"la página mide {height} px; el máximo es {MAX_HEIGHT}")
     browser.resize(height)
-    state = wait_ready(browser, target, seconds=seconds, poll=poll)
-    return safe_screenshot(browser, secrets), empty_charts(state)
+    check_no_empty(wait_ready(browser, target, seconds=seconds, poll=poll))
+    return safe_screenshot(browser, secrets)
 
 
 class Progress:
@@ -480,13 +476,13 @@ class Progress:
     """
 
     def __init__(self, folder: Path, secrets: Mapping[str, str]) -> None:
-        self.taken: list[tuple[Target, bytes, list[str]]] = []
+        self.taken: list[tuple[Target, bytes]] = []
         self.failures: list[str] = []
         self._folder = folder
         self._secrets = secrets
 
-    def add(self, target: Target, image: bytes, empty: list[str]) -> None:
-        self.taken.append((target, image, empty))
+    def add(self, target: Target, image: bytes) -> None:
+        self.taken.append((target, image))
         print(f"capture: {target.file}", flush=True)
         if self.failures:
             self._save(target.file, image)
@@ -496,7 +492,7 @@ class Progress:
         message = redact(f"{step}: {error}", self._secrets.values())
         print(f"capture: {message}", file=sys.stderr, flush=True)
         if not self.failures:
-            for target, image, _ in self.taken:
+            for target, image in self.taken:
                 self._save(target.file, image)
         self.failures.append(message)
         if browser is None:
@@ -523,7 +519,7 @@ def capture_session(
         return
     for position, target in enumerate(access.targets, start=1):
         try:
-            progress.add(target, *capture_target(browser, target, secrets, **wait))
+            progress.add(target, capture_target(browser, target, secrets, **wait))
         except CaptureError as error:
             progress.fail(Path(target.file).stem, error, browser)
             pending = access.targets[position:]
@@ -594,15 +590,12 @@ def capture_all(
         raise CaptureError(f"fallos: {len(progress.failures)}\n" + "\n".join(progress.failures))
 
     site.mkdir(parents=True, exist_ok=True)
-    for target, image, _ in progress.taken:
+    for target, image in progress.taken:
         (site / target.file).write_bytes(image)
     result = {
         "run_id": run_id,
         "chrome": version,
-        "images": [
-            {"file": target.file, "title": target.title, "empty_charts": empty}
-            for target, _, empty in progress.taken
-        ],
+        "images": [{"file": target.file, "title": target.title} for target, _ in progress.taken],
     }
     record.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return result

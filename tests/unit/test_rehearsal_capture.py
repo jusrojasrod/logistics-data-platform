@@ -86,8 +86,6 @@ class FakeDriver:
             {"name": f"Gráfico {number}", "painted": True, "empty": False}
             for number in range(target.charts)
         ]
-        if target.file == "data-quality.png":
-            charts[-1] = {"name": "DQ Score (sin datos)", "painted": True, "empty": True}
         state = {"containers": target.charts, "loading": 0, "alerts": [], "charts": charts}
         self.reads += 1
         if self.reads <= self.loading_reads:
@@ -242,13 +240,7 @@ def test_all_pages_are_captured_with_their_users(
     assert (tmp_path / "site" / FILES[0]).read_bytes() == IMAGE
     assert json.loads((tmp_path / "captures.json").read_text(encoding="utf-8")) == result
     assert (result["chrome"], result["run_id"]) == ("146.0.1.2", RUN)
-    assert [item["empty_charts"] for item in result["images"]] == [
-        [],
-        [],
-        ["DQ Score (sin datos)"],
-        [],
-        [],
-    ]
+    assert [set(item) for item in result["images"]] == [{"file", "title"}] * 5
 
 
 @pytest.mark.parametrize(
@@ -284,6 +276,19 @@ def test_unready_dashboard_fails_with_its_reason(
         *(name for name in FILES if name != "commercial-profitability.png"),
     )
     assert fake.open_sessions == fake.closed_sessions == 3
+
+
+def test_an_empty_dq_score_is_not_allowed(driver: tuple[FakeDriver, str], tmp_path: Path) -> None:
+    fake, url = driver
+    total = capture.read_dashboard("data_quality").charts
+    charts = [{"name": f"G{number}", "painted": True, "empty": False} for number in range(total)]
+    charts[-1] = {"name": "DQ Score de la última medición", "painted": True, "empty": True}
+    fake.broken = {"data-quality.png": {"charts": charts}}
+
+    with pytest.raises(CaptureError, match="gráficos vacíos: DQ Score de la última medición"):
+        _capture(url, tmp_path)
+
+    assert not (tmp_path / "captures.json").exists()
 
 
 def _diagnostics(*names: str) -> list[str]:
