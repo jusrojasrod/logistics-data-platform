@@ -27,6 +27,7 @@ CLAUSE = "carrier_key = '{{ user_carrier_keys.get(current_username(), '') }}'"
 GRANTS = [
     ("core", "fact_shipments"),
     ("marts", "mart_commercial"),
+    ("marts", "mart_data_quality"),
     ("marts", "mart_governance"),
     ("marts", "mart_operations"),
 ]
@@ -41,14 +42,14 @@ Texto.
 
 Matriz efectiva por dataset publicada desde `meta.access_matrix`.
 
-| Rol | `mart_operations` | `mart_commercial` | `mart_governance` | `fact_shipments` |
-|---|---|---|---|---|
-| Admin | read | read | read | read |
-| Operaciones | read | none | read | none |
-| Comercial | read | read | read | none |
-| Finanzas | read | read | read | none |
-| Gobierno | read | read | read | none |
-| Carrier_Externo | none | none | none | read (RLS `{CLAUSE}`) |
+| Rol | `mart_operations` | `mart_commercial` | `mart_governance` | `mart_data_quality` | `fact_shipments` |
+|---|---|---|---|---|---|
+| Admin | read | read | read | read | read |
+| Operaciones | read | none | read | read | none |
+| Comercial | read | read | read | read | none |
+| Finanzas | read | read | read | read | none |
+| Gobierno | read | read | read | read | none |
+| Carrier_Externo | none | none | none | none | read (RLS `{CLAUSE}`) |
 
 ## 7. Linaje
 
@@ -190,9 +191,9 @@ def test_effective_matrix_matches_all_sources() -> None:
     assert check.run_checks(sources()) == []
 
 
-def test_seed_has_six_roles_by_four_datasets() -> None:
+def test_seed_has_six_roles_by_five_datasets() -> None:
     rows = seed_rows()
-    assert len(rows) == 24
+    assert len(rows) == 30
     assert {r["role_name"] for r in rows} == set(check.ROLES)
     assert {r["dataset_name"] for r in rows} == set(check.DATASETS)
     assert check.check_matrix(rows, "semilla") == []
@@ -276,6 +277,32 @@ def test_roles_yaml_divergence_is_detected() -> None:
     roles["dashboard_roles"]["commercial-profitability"].append("Operaciones")
     problems = check.run_checks(sources(roles=roles))
     assert any("Operaciones × mart_commercial = none" in p for p in problems)
+
+
+def test_dashboard_needs_read_on_both_datasets() -> None:
+    for dataset in ("mart_data_quality", "mart_governance"):
+        rows = seed_rows()
+        set_cell(rows, "Finanzas", dataset, "permission", "none")
+        problems = check.check_roles(rows, check.load_yaml(check.ROLES_PATH), "semilla")
+        assert problems == [
+            f"semilla: Finanzas × {dataset} = none, pero roles.yaml le asigna data-quality"
+        ]
+
+
+def test_external_carrier_cannot_read_the_quality_results() -> None:
+    rows = seed_rows()
+    readers = {
+        r["role_name"]
+        for r in rows
+        if r["dataset_name"] == "mart_data_quality" and r["permission"] == "read"
+    }
+    assert readers == set(check.ROLES) - {"Carrier_Externo"}
+    set_cell(rows, "Carrier_Externo", "mart_data_quality", "permission", "read")
+    problems = check.check_roles(rows, check.load_yaml(check.ROLES_PATH), "semilla")
+    assert problems == [
+        "semilla: Carrier_Externo × mart_data_quality = read, "
+        "pero roles.yaml no le asigna data-quality"
+    ]
 
 
 def test_missing_select_on_read_dataset_is_detected() -> None:
@@ -363,12 +390,13 @@ def test_fetch_database_reads_effective_privileges_from_pg_class() -> None:
         ("core", "dim_driver", False),
         ("core", "fact_shipments", True),
         ("marts", "mart_commercial", True),
+        ("marts", "mart_data_quality", True),
         ("marts", "mart_governance", True),
         ("marts", "mart_operations", True),
     ]
     cursor = FakeCursor([meta_records(), relations])
     meta, grants = check.fetch_database(FakeConnection(cursor))
-    assert len(meta) == 24
+    assert len(meta) == 30
     assert grants == GRANTS
     query, params = cursor.queries[1]
     assert params == ("bi_reader",)
@@ -421,7 +449,8 @@ def test_script_avoids_superuser_and_filtered_views() -> None:
 
 def test_divergent_docs_table_is_detected() -> None:
     docs = DOCS.replace(
-        "| Comercial | read | read | read | none |", "| Comercial | read | none | read | none |"
+        "| Comercial | read | read | read | read | none |",
+        "| Comercial | read | none | read | read | none |",
     )
     problems = check.run_checks(sources(docs=docs))
     assert problems == [
@@ -458,7 +487,7 @@ def test_main_exits_zero_and_prints_summary(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     assert run_main(tmp_path) == check.EXIT_OK
-    assert "matriz de accesos ok: 24 filas" in capsys.readouterr().out
+    assert "matriz de accesos ok: 30 filas" in capsys.readouterr().out
 
 
 def test_main_exits_one_on_altered_row(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -502,7 +531,8 @@ def test_main_exits_one_on_divergent_docs(tmp_path: Path) -> None:
     docs = tmp_path / "docs.md"
     docs.write_text(
         DOCS.replace(
-            "| Gobierno | read | read | read | none |", "| Gobierno | read | read | none | none |"
+            "| Gobierno | read | read | read | read | none |",
+            "| Gobierno | read | read | none | read | none |",
         ),
         encoding="utf-8",
     )
