@@ -193,7 +193,7 @@ columns:
   python_date_format: null
   extra: null
 - column_name: drift_count_total
-  verbose_name: Drift acumulado
+  verbose_name: Drift del día
   is_dttm: false
   is_active: true
   type: BIGINT

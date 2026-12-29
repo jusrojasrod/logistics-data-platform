@@ -149,7 +149,7 @@ position:
         ningún hecho financiero, o con más de una moneda, se agrupan como
         «UNKNOWN». No se dibujan mientras no tengan líneas financieras y no
         entran en el costo por envío de COP.
-      height: 20
+      height: 12
       width: 12
     parents:
     - ROOT_ID

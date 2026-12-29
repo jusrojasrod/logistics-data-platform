@@ -324,3 +324,17 @@ def test_carrier_filter_column_stays_in_the_dataset() -> None:
     rule = (SUPERSET / "rls" / "carrier_external.yaml").read_text(encoding="utf-8")
     assert "group_key: carrier_key\n" in rule
     assert "- column_name: carrier_key\n" in source
+
+
+def test_commercial_note_has_no_empty_space() -> None:
+    text = (SUPERSET / "dashboards" / "commercial_profitability.yaml").read_text(encoding="utf-8")
+    note = re.search(r"^  MARKDOWN-notes:\n((?:    .*\n)+)", text, re.M)
+    assert note
+    # Cabe en dos líneas; con más alto queda un hueco debajo.
+    assert re.findall(r"^      height: (\d+)$", note[1], re.M) == ["12"]
+
+
+def test_drift_is_named_as_daily() -> None:
+    source = (SUPERSET / "datasets" / "mart_governance.yaml").read_text(encoding="utf-8")
+    # El mart suma las ejecuciones de cada día: no es un acumulado entre días.
+    assert "- column_name: drift_count_total\n  verbose_name: Drift del día\n" in source
