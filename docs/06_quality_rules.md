@@ -176,6 +176,13 @@ La frescura en 0.0000 es un dato real de la fecha de medición: la última inges
 
 El DAG `dag_governance_quality` calcula el DQ Score y lo persiste en `meta.dq_results` como fila `rule_id = 'scorecard'`, con `dataset_name = 'core+marts'`, el valor en escala 0–100, la fecha de medición (`measured_on`) y las filas evaluadas de las reglas que puntúan. Los seis componentes no se guardan como filas propias: aparecen en la columna `component` de las filas de regla y en el log de la ejecución. El valor se publica aquí con punto decimal y cuatro decimales, copiado de esa fila; si no hay una fila copiada con valor, fecha y artefacto, el DQ Score se rotula **por medir**.
 
+**Dónde se ve.** La última medición está en el dashboard «Calidad y gobierno» de Superset, con su día en UTC y sus filas evaluadas, junto a las reglas que no cumplen o no tienen dato. Los gráficos leen la vista `marts.mart_data_quality` ([`03_data_dictionary.md`](03_data_dictionary.md) §10.7), que no recalcula nada.
+
+**Si se repite una medición:**
+
+- Una ejecución nueva añade sus filas y conserva las anteriores. El dashboard muestra la más reciente, aunque sea del mismo día.
+- Si se repite con el mismo `run_id`, los valores nuevos reemplazan a los anteriores en `meta.dq_results`. Las alertas de la hora anterior siguen en `meta.dq_alerts`, pero ya no cuentan para el resultado.
+
 ## 6. Umbrales y alertas
 
 - Los umbrales viven en `meta.dq_rules`, versionados en la semilla `dbt/seeds/dq_rules.csv` y cargados con `dbt seed`; cada regla declara umbral, unidad, severidad, acción, componente del score y si bloquea el pipeline.

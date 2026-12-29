@@ -27,6 +27,7 @@ Modelo en estrella con filtros de una sola dirección, de la dimensión al hecho
 | `mart_operations` | `marts.mart_operations` | Agregado | `pickup_date` × `customer_key` × `route_key` |
 | `mart_commercial` | `marts.mart_commercial` | Agregado | `month` × `customer_key` × `route_key` × `currency_code` |
 | `mart_governance` | `marts.mart_governance` | Agregado | `dataset_name` × `day` |
+| `mart_data_quality` | `marts.mart_data_quality` | Mediciones de calidad | `run_id` × `rule_id` × `dataset_name` |
 | `dim_date` | `core.dim_date` | Dimensión (tabla de fechas) | Una fila por `date_key` |
 | `dim_customer` | `core.dim_customer` | Dimensión | Una fila por `customer_key` |
 | `dim_route` | `core.dim_route` | Dimensión | Una fila por `route_key` |
@@ -58,6 +59,7 @@ Criterios del modelo:
 | `mart_commercial[customer_key]` | `dim_customer[customer_key]` | Varios a uno | |
 | `mart_commercial[route_key]` | `dim_route[route_key]` | Varios a uno | |
 | `mart_governance[day]` | `dim_date[date_key]` | Varios a uno | |
+| `mart_data_quality[measured_on]` | `dim_date[date_key]` | Varios a uno | Día en UTC. `dim_date` solo cubre las fechas de recogida: un día posterior queda sin fecha asociada |
 
 `mart_operations` y `mart_commercial` no tienen `carrier_key`: no se pueden filtrar por carrier sin volver al hecho. Las claves nulas de los agregados se conservan como grupo propio en dbt y en Power BI aparecen como «(en blanco)».
 
@@ -147,7 +149,7 @@ DIVIDE (
 | FI-01 | Ingreso facturado | `SUM ( mart_commercial[billed_revenue_amount] )` con una sola moneda | Equivale a `billed_revenue` |
 | FI-04 | Costo logístico total | `SUM ( mart_commercial[carrier_cost_amount] ) + SUM ( mart_commercial[own_fleet_cost_amount] )` | Equivale a `logistics_cost` |
 | FI-05 | Margen bruto | `[Ingreso facturado] - [Costo logístico total]`, sin vaciar valores negativos | Equivale a `gross_margin` |
-| DG-01 | DQ Score | Sin medida | Por medir: no existe tabla de resultados de calidad |
+| DG-01 | DQ Score | `CALCULATE ( MAX ( mart_data_quality[value] ), mart_data_quality[is_latest_measurement] = TRUE (), mart_data_quality[rule_id] = "scorecard" )` | Equivale al gráfico «DQ Score de la última medición», que lee la fila sin agregar. Se muestra con `measured_on` y `rows_evaluated` |
 | DG-03 | Frescura (min) | Sin medida | Por medir: `mart_governance` no expone `ingested_at` |
 | DG-06 | Cobertura del catálogo % | Sin medida | Por medir: `mart_governance` no distingue tablas gold |
 
@@ -157,17 +159,17 @@ Tres roles, equivalentes a la separación que Superset aplica con roles y RLS:
 
 | Rol de Power BI | Filtro DAX | Fuente del mapeo | Equivalente en Superset |
 |---|---|---|---|
-| `Carrier` | `fact_shipments[carrier_key] = LOOKUPVALUE ( user_carrier[carrier_key], user_carrier[username], USERPRINCIPALNAME () )`; en `mart_operations`, `mart_commercial`, `mart_governance` y `fact_trips`, `FALSE ()` | Tabla `user_carrier` (por medir: no existe en el warehouse) | Rol `Carrier_Externo` con la regla de `dashboards/superset/rls/carrier_external.yaml` |
+| `Carrier` | `fact_shipments[carrier_key] = LOOKUPVALUE ( user_carrier[carrier_key], user_carrier[username], USERPRINCIPALNAME () )`; en `mart_operations`, `mart_commercial`, `mart_governance`, `mart_data_quality` y `fact_trips`, `FALSE ()` | Tabla `user_carrier` (por medir: no existe en el warehouse) | Rol `Carrier_Externo` con la regla de `dashboards/superset/rls/carrier_external.yaml` |
 | `Regional` | `dim_customer[region] = LOOKUPVALUE ( user_region[region], user_region[username], USERPRINCIPALNAME () )` | Tabla `user_region` (por medir: no existe en el warehouse) | Sin equivalente: Superset no filtra por región |
 | `Admin` | Sin filtro | No aplica | `Admin` |
 
 - Un usuario sin fila en la tabla de mapeo obtiene un valor vacío y no ve filas, el mismo criterio que la regla de Superset con un usuario desconocido.
-- `Carrier` bloquea los agregados porque no tienen `carrier_key`; su vista equivale al dashboard «Mi operación».
+- `Carrier` bloquea los marts porque no tienen `carrier_key`; su vista equivale al dashboard «Mi operación».
 - En Superset el mapeo usuario→carrier es estático y está versionado en YAML; en Power BI tendría que vivir en una tabla del modelo o del warehouse.
 
 ## 6. Refresh incremental propuesto
 
-Hoy no hay modelos incrementales en dbt: `core` y `marts` se materializan como tablas completas en cada `dbt build`, salvo `marts.mart_governance`, que es una vista. La política de Power BI se plantea como equivalente futuro y sus ventanas quedan por medir hasta conocer volúmenes reales.
+Hoy no hay modelos incrementales en dbt: `core` y `marts` se materializan como tablas completas en cada `dbt build`, salvo `marts.mart_governance` y `marts.mart_data_quality`, que son vistas. La política de Power BI se plantea como equivalente futuro y sus ventanas quedan por medir hasta conocer volúmenes reales.
 
 | Tabla | Columna de partición (`RangeStart`/`RangeEnd`) | Detección de cambios | Nota |
 |---|---|---|---|
@@ -176,6 +178,7 @@ Hoy no hay modelos incrementales en dbt: `core` y `marts` se materializan como t
 | `mart_operations` | `pickup_date` | Por medir | Hereda los cierres tardíos de `fact_shipments` |
 | `mart_commercial` | `month` | Por medir | Facturas, liquidaciones y costos llegan con su propia fecha de negocio; un mes ya cargado puede cambiar |
 | `mart_governance` | `day` | Por medir | |
+| `mart_data_quality` | Sin partición | Refresco completo | Al llegar una medición cambia `is_latest_measurement` en las filas anteriores |
 | Dimensiones | Sin partición | Refresco completo | |
 
 - Ventana de historial almacenado: por medir.
@@ -187,7 +190,7 @@ Hoy no hay modelos incrementales en dbt: `core` y `marts` se materializan como t
 - No se ejecuta Power BI: no hay modelo `.pbip` ni `.pbit`, publicación, capturas ni pruebas en un motor DAX. Las medidas son ejemplos de equivalencia.
 - No se publica ninguna cifra: todo resultado de las medidas queda por medir.
 - Costo por km (FI-08) no tiene denominador en el modelo actual.
-- DG-01, DG-03 y DG-06 no tienen fuente en `marts`; las métricas de frescura y cobertura del catálogo que muestra Superset son propias del mart y no sustituyen a esos KPIs.
+- DG-03 y DG-06 no tienen fuente en `marts`; las métricas de frescura y cobertura del catálogo que muestra Superset son propias del mart y no sustituyen a esos KPIs.
 - No hay conversión de moneda; las medidas monetarias exigen una sola `currency_code` en contexto.
 - El usuario de solo lectura del BI (`bi_reader`) lee hoy los marts y, de `core`, solo `fact_shipments`. Cargar `fact_trips` y las dimensiones exigiría un permiso de lectura adicional que este anexo no concede.
 - Las tablas de mapeo de la RLS (`user_carrier`, `user_region`) no existen en el warehouse.
