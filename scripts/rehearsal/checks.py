@@ -8,7 +8,8 @@ Uso, solo en GitHub Actions:
 lanza a mano y espera a que termine. No tiene límite propio: lo pone la fase.
 
 ``verify`` comprueba las ejecuciones, dbt, los conteos, la calidad y los contenedores. También
-que ``marts.mart_data_quality`` muestre lo guardado en ``meta`` y que BI solo lea la vista.
+que ``marts.mart_data_quality`` muestre lo guardado en ``meta`` y que BI solo lea la vista, y que
+se cumplan las condiciones de los titulares de la página, con un rol que solo lee.
 Solo escribe ``results.json`` si todo está bien. Los valores se copian tal como están
 en la base, con su fecha; uno nulo figura como «sin dato».
 """
@@ -25,9 +26,11 @@ import time
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import UTC, datetime
+from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
+from scripts.rehearsal import story
 from scripts.rehearsal.environment import ROOT
 from scripts.rehearsal.phase import WORK_DIR, container_peaks, read_phases
 
@@ -95,16 +98,20 @@ def docker(*args: str) -> str:
     return result.stdout
 
 
-def query(database: str, statement: str) -> list[Row]:
-    """Filas de una consulta, como diccionarios."""
+def query(
+    database: str, statement: str, *, user: str = "nexora", read_only: bool = False
+) -> list[Row]:
+    """Filas de una consulta, como diccionarios. ``read_only`` impide escribir en esa sesión."""
+    options = ("-e", "PGOPTIONS=-c default_transaction_read_only=on") if read_only else ()
     wrapped = f"select coalesce(json_agg(row_to_json(q)), '[]') from ({statement}) q"
     return json.loads(
         docker(
             "exec",
+            *options,
             "nexora-postgres",
             "psql",
             "-U",
-            "nexora",
+            user,
             "-d",
             database,
             "-v",
@@ -114,6 +121,11 @@ def query(database: str, statement: str) -> list[Row]:
             wrapped,
         )
     )
+
+
+def story_query(database: str, statement: str) -> list[Row]:
+    """Consulta de la historia: con el rol de calidad, que lee ``core`` y ``marts``."""
+    return query(database, statement, user="dq_runner", read_only=True)
 
 
 def airflow(*args: str) -> str:
@@ -428,10 +440,27 @@ def fetch_containers() -> list[Row]:
     return [json.loads(line) for line in output.splitlines() if line]
 
 
+def story_lines(block: Mapping[str, Any]) -> list[str]:
+    """Los dos KPI de la historia con su valor exacto, para copiarlos del registro."""
+
+    def plain(value: Fraction) -> str:
+        return story.figure(value, 2).replace("\u00a0", "").replace(",", ".")
+
+    facts, period = story.facts(block), block["period"]
+    first, last = block["messages"]["M4"]["period"]
+    return [
+        f"story: OP-01 OTIF {plain(100 * facts.otif)} % "
+        f"({period['otif']} de {period['closed']} envíos cerrados)",
+        f"story: FI-07 costo por envío {plain(facts.cost_per_shipment)} COP "
+        f"({facts.cost_shipments} envíos, {first} a {last})",
+    ]
+
+
 def verify(
     run_id: str,
     *,
     run_query: Query = query,
+    run_story: Query = story_query,
     sleep: Callable[[float], None] = time.sleep,
     run_results: Path = RUN_RESULTS,
     work_dir: Path = WORK_DIR,
@@ -462,6 +491,9 @@ def verify(
     problems += quality_view_problems(stored, fetch_quality_view(run_query), run_id)
     problems += grant_problems(fetch_grants(run_query))
 
+    told, failed = story.build(story.fetch(run_story))
+    problems += failed
+
     problems += container_problems(fetch_containers())
     problems += memory_problems(read_phases(work_dir))
 
@@ -475,6 +507,7 @@ def verify(
         "dbt": dbt,
         "counts": counts,
         "quality": quality,
+        "story": told,
     }
     work_dir.mkdir(parents=True, exist_ok=True)
     target.write_text(json.dumps(results, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -486,6 +519,8 @@ def verify(
         f"DQ Score: {score['value']} ({score['rows_evaluated']} filas evaluadas, "
         f"{score['measured_on']})"
     )
+    for line in story_lines(told):
+        print(line)
     return []
 
 
